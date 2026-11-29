@@ -1,0 +1,279 @@
+newmtl Player7Mtl
+Material Color
+Ka 0.431373 0.6 0.792157
+Kd 0.431373 0.6 0.792157
+Ks 0.0270665 0.0376471 0.049704 
+
+d 1
+
+Ns 0
+
+map_Ka avatar-textures/texture-01.png
+map_Kd avatar-textures/texture-01.png
+map_d avatar-textures/texture-01.png
+
+newmtl Player6Mtl
+Material Color
+Ka 0.0509804 0.411765 0.67451
+Kd 0.0509804 0.411765 0.67451
+Ks 0.00319877 0.0258362 0.0423222 
+
+d 1
+
+Ns 0
+
+map_Ka avatar-textures/texture-01.png
+map_Kd avatar-textures/texture-01.png
+map_d avatar-textures/texture-01.png
+
+newmtl Player1Mtl
+Material Color
+Ka 0.831373 0.0901961 0.694118
+Kd 0.831373 0.0901961 0.694118
+Ks 0.0521646 0.00565936 0.0435525 
+
+d 1
+
+Ns 0
+
+map_Ka avatar-textures/texture-01.png
+map_Kd avatar-textures/texture-01.png
+map_d avatar-textures/texture-01.png
+
+newmtl Handle12Mtl
+Material Color
+Ka 0.639216 0.635294 0.647059
+Kd 0.639216 0.635294 0.647059
+Ks 0.0401077 0.0398616 0.0405998 
+
+d 1
+
+Ns 0
+
+map_Ka avatar-textures/texture-04.png
+map_Kd avatar-textures/texture-04.png
+map_d avatar-textures/texture-04.png
+
+newmtl Handle9Mtl
+Material Color
+Ka 0.639216 0.635294 0.647059
+Kd 0.639216 0.635294 0.647059
+Ks 0.0401077 0.0398616 0.0405998 
+
+d 1
+
+Ns 0
+
+map_Ka avatar-textures/texture-16.png
+map_Kd avatar-textures/texture-16.png
+map_d avatar-textures/texture-16.png
+
+newmtl Handle1Mtl
+Material Color
+Ka 0.639216 0.635294 0.647059
+Kd 0.639216 0.635294 0.647059
+Ke 1 1 1
+Ks 0.055148 0.0548097 0.0558247 
+
+d 1
+
+Ns 255
+
+map_Ka avatar-textures/texture-21.png
+map_Kd avatar-textures/texture-21.png
+map_d avatar-textures/texture-21.png
+
+map_Bump avatar-textures/texture-12.png
+
+map_Ns avatar-textures/texture-22.png
+
+map_Ke avatar-textures/texture-15.png
+
+rbx_alphamode overlay
+
+newmtl Handle4Mtl
+Material Color
+Ka 0.639216 0.635294 0.647059
+Kd 0.639216 0.635294 0.647059
+Ke 1 1 1
+Ks 0.055148 0.0548097 0.0558247 
+
+d 1
+
+Ns 255
+
+map_Ka avatar-textures/texture-18.png
+map_Kd avatar-textures/texture-18.png
+map_d avatar-textures/texture-18.png
+
+map_Bump avatar-textures/texture-27.png
+
+map_Ns avatar-textures/texture-13.png
+
+map_Ke avatar-textures/texture-15.png
+
+rbx_alphamode overlay
+
+newmtl Handle10Mtl
+Material Color
+Ka 0.639216 0.635294 0.647059
+Kd 0.639216 0.635294 0.647059
+Ks 0.0401077 0.0398616 0.0405998 
+
+d 1
+
+Ns 0
+
+map_Ka avatar-textures/texture-05.png
+map_Kd avatar-textures/texture-05.png
+map_d avatar-textures/texture-05.png
+
+newmtl Handle8Mtl
+Material Color
+Ka 0.639216 0.635294 0.647059
+Kd 0.639216 0.635294 0.647059
+Ks 0.0401077 0.0398616 0.0405998 
+
+d 1
+
+Ns 0
+
+map_Ka avatar-textures/texture-06.png
+map_Kd avatar-textures/texture-06.png
+map_d avatar-textures/texture-06.png
+
+newmtl Handle6Mtl
+Material Color
+Ka 0.639216 0.635294 0.647059
+Kd 0.639216 0.635294 0.647059
+Ks 0.0401077 0.0398616 0.0405998 
+
+d 1
+
+Ns 0
+
+map_Ka avatar-textures/texture-14.png
+map_Kd avatar-textures/texture-14.png
+map_d avatar-textures/texture-14.png
+
+newmtl Player2Mtl
+Material Color
+Ka 0.701961 0.745098 0.266667
+Kd 0.701961 0.745098 0.266667
+Ks 0.0440446 0.0467513 0.016732 
+
+d 1
+
+Ns 0
+
+map_Ka avatar-textures/texture-01.png
+map_Kd avatar-textures/texture-01.png
+map_d avatar-textures/texture-01.png
+
+newmtl Handle11Mtl
+Material Color
+Ka 0.639216 0.635294 0.647059
+Kd 0.639216 0.635294 0.647059
+Ks 0.0401077 0.0398616 0.0405998 
+
+d 1
+
+Ns 0
+
+map_Ka avatar-textures/texture-03.png
+map_Kd avatar-textures/texture-03.png
+map_d avatar-textures/texture-03.png
+
+newmtl Handle7Mtl
+Material Color
+Ka 0.639216 0.635294 0.647059
+Kd 0.639216 0.635294 0.647059
+Ke 25 25 25
+Ks 0.055148 0.0548097 0.0558247 
+
+d 1
+
+Ns 255
+
+map_Ka avatar-textures/texture-10.png
+map_Kd avatar-textures/texture-10.png
+map_d avatar-textures/texture-10.png
+
+map_Bump avatar-textures/texture-11.png
+
+map_Ns avatar-textures/texture-09.png
+
+map_Ke avatar-textures/texture-08.png
+
+rbx_alphamode overlay
+
+newmtl Handle2Mtl
+Material Color
+Ka 0.105882 0.164706 0.207843
+Kd 0.105882 0.164706 0.207843
+Ks 0.0066436 0.0103345 0.0130411 
+
+d 1
+
+Ns 0
+
+newmtl Handle5Mtl
+Material Color
+Ka 0.639216 0.635294 0.647059
+Kd 0.639216 0.635294 0.647059
+Ke 1 1 1
+Ks 0.055148 0.0548097 0.0558247 
+
+d 1
+
+Ns 255
+
+map_Ka avatar-textures/texture-17.png
+map_Kd avatar-textures/texture-17.png
+map_d avatar-textures/texture-17.png
+
+map_Bump avatar-textures/texture-07.png
+
+map_Ns avatar-textures/texture-24.png
+
+map_Ke avatar-textures/texture-25.png
+
+rbx_alphamode overlay
+
+newmtl Handle13Mtl
+Material Color
+Ka 0.639216 0.635294 0.647059
+Kd 0.639216 0.635294 0.647059
+Ks 0.0401077 0.0398616 0.0405998 
+
+d 1
+
+Ns 0
+
+map_Ka avatar-textures/texture-02.png
+map_Kd avatar-textures/texture-02.png
+map_d avatar-textures/texture-02.png
+
+newmtl Handle3Mtl
+Material Color
+Ka 0.639216 0.635294 0.647059
+Kd 0.639216 0.635294 0.647059
+Ke 1 1 1
+Ks 0.055148 0.0548097 0.0558247 
+
+d 1
+
+Ns 255
+
+map_Ka avatar-textures/texture-23.png
+map_Kd avatar-textures/texture-23.png
+map_d avatar-textures/texture-23.png
+
+map_Bump avatar-textures/texture-19.png
+
+map_Ns avatar-textures/texture-20.png
+
+map_Ke avatar-textures/texture-25.png
+
+rbx_alphamode overlay
+

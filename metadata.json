@@ -1,0 +1,6 @@
+{
+  "name": "DEAD TIMBER — Retro Roblox Forest Horror",
+  "description": "A 3D retro Roblox survival horror game set in a fog-shrouded pine forest starring your poolBidd avatar.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

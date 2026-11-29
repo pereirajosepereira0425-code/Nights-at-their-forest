@@ -1,0 +1,178 @@
+[
+  {
+    "id": "1607306",
+    "name": "football-1",
+    "type": "TShirt",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "63690008",
+    "name": "Pal Hair",
+    "type": "HairAccessory",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "86500008",
+    "name": "Man Torso",
+    "type": "Torso",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "86500036",
+    "name": "Man Right Arm",
+    "type": "RightArm",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "86500054",
+    "name": "Man Left Arm",
+    "type": "LeftArm",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "86500064",
+    "name": "Man Left Leg",
+    "type": "LeftLeg",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "86500078",
+    "name": "Man Right Leg",
+    "type": "RightLeg",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "301809497",
+    "name": "Casey Shirt",
+    "type": "Shirt",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "301810423",
+    "name": "Lin Pants",
+    "type": "Pants",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "301820310",
+    "name": "Lin's Glasses",
+    "type": "FaceAccessory",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "1772336109",
+    "name": "Down to Earth Hair",
+    "type": "Hat",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "2493590711",
+    "name": "Knights of Redcliff: Paladin - Helmet",
+    "type": "Hat",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "3164811019",
+    "name": "Spider Cola",
+    "type": "ShoulderAccessory",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "4381828509",
+    "name": "Junkbot - Hat",
+    "type": "Hat",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "6984763785",
+    "name": "Casual Sweats - Black",
+    "type": "PantsAccessory",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "7193165925",
+    "name": "Shoes-Sneakers-Left-Gray",
+    "type": "LeftShoeAccessory",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "8648380153",
+    "name": "Trench Coat - White",
+    "type": "JacketAccessory",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "10725837187",
+    "name": "Man Face - Brows",
+    "type": "EyebrowAccessory",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "11625093004",
+    "name": "Tank Top - Gray",
+    "type": "TShirtAccessory",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "14532846222",
+    "name": "Skeptic - Head",
+    "type": "DynamicHead",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "18112476810",
+    "name": "User Ads Backstage Pass",
+    "type": "NeckAccessory",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  },
+  {
+    "id": "114942541459994",
+    "name": "Aura of Re-Animation",
+    "type": "BackAccessory",
+    "textures": [],
+    "status": "Avatar model textures are included in avatar-textures/",
+    "previewFile": "preview.png"
+  }
+]

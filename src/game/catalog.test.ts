@@ -1,0 +1,236 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { MATERIALS_BY_ID, MATERIALS_CATALOG } from './catalogMaterials';
+import { RECIPES_BY_ID, RECIPES_CATALOG } from './catalogRecipes';
+import {
+  attackOrHunt,
+  craftItem,
+  createInitialSimulationState,
+  placeStructure,
+  stepSimulation,
+  transferChestItem,
+} from './rules';
+import type { InputState } from './types';
+import { riverCenterXAtZ } from './worldData';
+
+function emptyInput(): InputState {
+  return {
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    sprint: false,
+    jumpJustPressed: false,
+    jumpHeld: false,
+    flashlightJustPressed: false,
+    interactJustPressed: false,
+    turnLeft: false,
+    turnRight: false,
+  };
+}
+
+test('catalog contains 300 unique usable materials and 500 valid craftables', () => {
+  assert.equal(MATERIALS_CATALOG.length, 300);
+  const matIds = new Set(MATERIALS_CATALOG.map((m) => m.id));
+  assert.equal(matIds.size, 300, 'All 300 material IDs must be unique');
+
+  assert.equal(RECIPES_CATALOG.length, 500);
+  const recIds = new Set(RECIPES_CATALOG.map((r) => r.id));
+  assert.equal(recIds.size, 500, 'All 500 craftable recipe IDs must be unique');
+
+  for (const rec of RECIPES_CATALOG) {
+    assert.ok(rec.ingredients.length >= 1, `Recipe ${rec.id} must have ingredients`);
+    for (const ing of rec.ingredients) {
+      assert.ok(
+        MATERIALS_BY_ID.has(ing.materialId),
+        `Recipe ${rec.id} references unknown material ${ing.materialId}`,
+      );
+      assert.ok(ing.count > 0);
+    }
+  }
+});
+
+test('snow weather causes frostbite away from fire and warms up near campfire', () => {
+  const state = createInitialSimulationState(0, null, []);
+  state.phase = 'playing';
+  state.weather = 'snow';
+  state.weatherTimer = 120;
+  // Move far into freezing forest wilderness away from campfire & cabin
+  state.player.x = -36;
+  state.player.z = 34;
+
+  for (let i = 0; i < 60 * 10; i++) {
+    stepSimulation(state, emptyInput(), 1 / 60);
+  }
+  assert.equal(state.player.nearHeatSource, false);
+  assert.ok(state.player.frostbite > 35, 'Frostbite should rise in snow away from fire');
+
+  // Approach 100% frostbite -> hypothermia damage
+  state.player.frostbite = 99.5;
+  state.player.hurtCooldown = 0;
+  const events = stepSimulation(state, emptyInput(), 1 / 60);
+  assert.ok(events.some((e) => e.type === 'frostbite_damage'));
+  assert.equal(state.player.hp, 4);
+
+  // Return to campfire -> warmth lowers frostbite quickly
+  state.player.x = 0.5;
+  state.player.z = 1.5;
+  const beforeWarm = state.player.frostbite;
+  for (let i = 0; i < 120; i++) {
+    stepSimulation(state, emptyInput(), 1 / 60);
+  }
+  assert.equal(state.player.nearHeatSource, true);
+  assert.ok(state.player.frostbite < beforeWarm - 15, 'Campfire should warm frostbite');
+});
+
+test('summer weather accelerates thirst and energy drain; thunderstorm emits lightning', () => {
+  const clearState = createInitialSimulationState(0, null, []);
+  clearState.phase = 'playing';
+  clearState.weather = 'clear';
+  clearState.weatherTimer = 120;
+  clearState.player.x = -25;
+  clearState.player.z = -25;
+
+  const summerState = createInitialSimulationState(0, null, []);
+  summerState.phase = 'playing';
+  summerState.weather = 'summer';
+  summerState.weatherTimer = 120;
+  summerState.player.x = -25;
+  summerState.player.z = -25;
+
+  const sprint = { ...emptyInput(), forward: true, sprint: true };
+  for (let i = 0; i < 180; i++) {
+    stepSimulation(clearState, sprint, 1 / 60);
+    stepSimulation(summerState, sprint, 1 / 60);
+  }
+  assert.ok(
+    summerState.player.thirst < clearState.player.thirst - 2,
+    'Summer should drain thirst faster than clear weather',
+  );
+  assert.ok(
+    summerState.player.energy < clearState.player.energy - 3,
+    'Summer should drain energy faster while active',
+  );
+
+  // Thunderstorm periodic strike test
+  const stormState = createInitialSimulationState(0, null, []);
+  stormState.phase = 'playing';
+  stormState.weather = 'thunderstorm';
+  stormState.weatherTimer = 120;
+  let heardThunder = false;
+  for (let i = 0; i < 60 * 11; i++) {
+    const ev = stepSimulation(stormState, emptyInput(), 1 / 60);
+    if (ev.some((e) => e.type === 'thunder_strike')) {
+      heardThunder = true;
+      break;
+    }
+  }
+  assert.equal(heardThunder, true, 'Thunderstorm should trigger periodic thunder strikes');
+});
+
+test('craft fountain & purifier, river water poison vs purified drink, wall collider, and chest transfer', () => {
+  const state = createInitialSimulationState(0, null, []);
+  state.phase = 'playing';
+  // Give starter supplies needed for fountain first
+  const fRec = RECIPES_BY_ID.get('rec_starter_river_fountain')!;
+  for (const ing of fRec.ingredients) {
+    state.inventory[ing.materialId] = (state.inventory[ing.materialId] ?? 0) + ing.count;
+  }
+  assert.equal(craftItem(state, 'rec_starter_river_fountain').ok, true);
+
+  // Stand right beside river bank at z = -10 so built fountain connects to Pinewood Creek
+  const bankX = riverCenterXAtZ(-10) + 4.2;
+  state.player.x = bankX;
+  state.player.z = -10;
+  state.player.yaw = 0; // builds at z - 2.6 = -12.6 (~4.2m from river)
+
+  // Place River Water Fountain without Purifier -> poisons on drink
+  const fRes = placeStructure(state, 'rec_starter_river_fountain');
+  assert.equal(fRes.ok, true);
+  assert.equal(fRes.structure?.connectedToRiver, true);
+  assert.equal(fRes.structure?.purified, false);
+
+  state.player.thirst = 60;
+  const poisonEvents = stepSimulation(state, { ...emptyInput(), interactJustPressed: true }, 1 / 60);
+  assert.ok(poisonEvents.some((e) => e.type === 'water_poison'));
+  assert.equal(state.player.hp, 4, 'Unpurified river fountain water should deal damage');
+  state.hitstopTimer = 0;
+
+  // Craft & Attach Purifier -> makes water purified & restores thirst safely
+  const pRec = RECIPES_BY_ID.get('rec_starter_water_purifier')!;
+  for (const ing of pRec.ingredients) {
+    state.inventory[ing.materialId] = (state.inventory[ing.materialId] ?? 0) + ing.count;
+  }
+  assert.equal(craftItem(state, 'rec_starter_water_purifier').ok, true);
+  const pRes = placeStructure(state, 'rec_starter_water_purifier');
+  assert.equal(pRes.ok, true);
+  assert.equal(fRes.structure?.purified, true);
+
+  // Move back up to fountain after poison recoil knockback
+  state.player.x = fRes.structure!.x;
+  state.player.z = fRes.structure!.z + 1.8;
+  state.player.thirst = 60;
+  const cleanEvents = stepSimulation(state, { ...emptyInput(), interactJustPressed: true }, 1 / 60);
+  assert.ok(cleanEvents.some((e) => e.type === 'water_purified'));
+  assert.ok(state.player.thirst > 90);
+  assert.equal(state.player.hp, 4, 'Purified water should not hurt player');
+
+  // Craft & Place Wall -> adds solid structure collider
+  const wRec = RECIPES_BY_ID.get('rec_starter_wood_wall')!;
+  for (const ing of wRec.ingredients) {
+    state.inventory[ing.materialId] = (state.inventory[ing.materialId] ?? 0) + ing.count;
+  }
+  assert.equal(craftItem(state, 'rec_starter_wood_wall').ok, true);
+  const collidersBefore = state.colliders.length;
+  state.player.x = 14;
+  state.player.z = 14;
+  const wRes = placeStructure(state, 'rec_starter_wood_wall');
+  assert.equal(wRes.ok, true);
+  assert.equal(state.colliders.length, collidersBefore + 1);
+
+  // Craft & Place Chest & test deposit / withdraw round-trip
+  const cRec = RECIPES_BY_ID.get('rec_starter_storage_chest')!;
+  for (const ing of cRec.ingredients) {
+    state.inventory[ing.materialId] = (state.inventory[ing.materialId] ?? 0) + ing.count;
+  }
+  assert.equal(craftItem(state, 'rec_starter_storage_chest').ok, true);
+
+  // Place Chest & test deposit / withdraw round-trip
+  state.player.x = 18;
+  state.player.z = 18;
+  const cRes = placeStructure(state, 'rec_starter_storage_chest');
+  assert.equal(cRes.ok, true);
+  const chestId = cRes.structure!.id;
+  const sampleMat = MATERIALS_CATALOG[0].id;
+  state.inventory[sampleMat] = 5;
+  assert.equal(transferChestItem(state, chestId, sampleMat, 'deposit', 2), true);
+  assert.equal(state.inventory[sampleMat], 3);
+  assert.equal(cRes.structure!.chestItems[sampleMat], 2);
+  assert.equal(transferChestItem(state, chestId, sampleMat, 'withdraw', 1), true);
+  assert.equal(state.inventory[sampleMat], 4);
+  assert.equal(cRes.structure!.chestItems[sampleMat], 1);
+});
+
+test('hunting bunny with crafted spear awards drops and increments bunniesKilled', () => {
+  const state = createInitialSimulationState(0, null, []);
+  state.phase = 'playing';
+
+  const spear = RECIPES_BY_ID.get('rec_starter_bunny_spear')!;
+  for (const ing of spear.ingredients) {
+    state.inventory[ing.materialId] = (state.inventory[ing.materialId] ?? 0) + ing.count;
+  }
+  const crafted = craftItem(state, spear.id);
+  assert.equal(crafted.ok, true);
+  assert.equal(state.player.equippedWeaponId, spear.id);
+
+  const bunny = state.animals.find((a) => a.kind === 'bunny' && a.alive)!;
+  bunny.x = state.player.x;
+  bunny.z = state.player.z - 1.5;
+  bunny.hp = 1;
+  state.player.yaw = 0;
+
+  const events = attackOrHunt(state);
+  assert.ok(events.some((e) => e.type === 'animal_kill'));
+  assert.equal(bunny.alive, false);
+  assert.equal(state.bunniesKilled, 1);
+});
