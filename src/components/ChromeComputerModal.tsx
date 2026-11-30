@@ -1,6 +1,9 @@
 import { useEffect, useState, type FC } from 'react';
+import type { HudSnapshot } from '../game/types';
 
 interface ChromeComputerModalProps {
+  hud: HudSnapshot;
+  onOpenCrafting: () => void;
   onClose: () => void;
 }
 
@@ -27,7 +30,14 @@ const BOOKMARKS: Array<{ label: string; queryOrUrl: string; icon: string }> = [
   { label: 'Pine Forests', queryOrUrl: 'https://en.wikipedia.org/wiki/Pine', icon: '🌲' },
 ];
 
-export const ChromeComputerModal: FC<ChromeComputerModalProps> = ({ onClose }) => {
+export const ChromeComputerModal: FC<ChromeComputerModalProps> = ({
+  hud,
+  onOpenCrafting,
+  onClose,
+}) => {
+  const hasKeyboard = hud.creativeMode || (hud.craftedCounts['rec_chrome_keyboard'] ?? 0) > 0;
+  const hasMouse = hud.creativeMode || (hud.craftedCounts['rec_chrome_mouse'] ?? 0) > 0;
+
   const [addressInput, setAddressInput] = useState('wilderness survival forest shelter');
   const [mode, setMode] = useState<'search' | 'reader' | 'iframe'>('search');
   const [loading, setLoading] = useState(false);
@@ -58,6 +68,10 @@ export const ChromeComputerModal: FC<ChromeComputerModalProps> = ({ onClose }) =
   }
 
   async function openUrl(rawUrl: string, useIframe = false): Promise<void> {
+    if (!hasMouse) {
+      setErrorMsg('🖱️ MOUSE NOT CRAFTED! Craft "Optical Field Mouse" in Workbench (PC: [C] | Mobile: [CRAFT]) to click links.');
+      return;
+    }
     const normalized = rawUrl.startsWith('http://') || rawUrl.startsWith('https://')
       ? rawUrl
       : `https://${rawUrl}`;
@@ -84,7 +98,15 @@ export const ChromeComputerModal: FC<ChromeComputerModalProps> = ({ onClose }) =
     }
   }
 
-  function handleNavigate(inputStr: string): void {
+  function handleNavigate(inputStr: string, viaBookmarkOrClick = false): void {
+    if (!viaBookmarkOrClick && !hasKeyboard) {
+      setErrorMsg('⌨️ KEYBOARD NOT CRAFTED! Craft "Tactile Field Keyboard" in Workbench (PC: [C] | Mobile: [CRAFT]) to type searches or URLs.');
+      return;
+    }
+    if (viaBookmarkOrClick && !hasMouse) {
+      setErrorMsg('🖱️ MOUSE NOT CRAFTED! Craft "Optical Field Mouse" in Workbench (PC: [C] | Mobile: [CRAFT]) to click bookmarks & links.');
+      return;
+    }
     const val = inputStr.trim();
     if (!val) return;
     if (/^https?:\/\//i.test(val) || /^[a-z0-9-]+\.[a-z]{2,}/i.test(val)) {
@@ -102,8 +124,8 @@ export const ChromeComputerModal: FC<ChromeComputerModalProps> = ({ onClose }) =
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#020408]/88 p-2 sm:p-5">
       <div className="w-full max-w-5xl h-[88vh] flex flex-col bg-[#202124] border-2 border-[#5f6368] rounded-lg overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.95)]">
         {/* Google Chrome Tab Strip */}
-        <div className="flex items-center justify-between px-3 pt-2 pb-1.5 bg-[#202124] border-b border-[#3c4043]">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-2 pb-1.5 bg-[#202124] border-b border-[#3c4043]">
+          <div className="flex flex-wrap items-center gap-2">
             {/* Chrome Multi-Color SVG Logo */}
             <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0" aria-hidden="true">
               <circle cx="12" cy="12" r="10" fill="#fbbc04" />
@@ -115,6 +137,30 @@ export const ChromeComputerModal: FC<ChromeComputerModalProps> = ({ onClose }) =
             <div className="px-3 py-1 bg-[#35363a] rounded-t-md font-sans text-xs text-[#e8eaed] font-medium flex items-center gap-2">
               <span>Google Chrome — Field Terminal</span>
             </div>
+
+            {/* Live Peripheral Hardware Badges */}
+            <span
+              data-testid="chrome-keyboard-status"
+              className="px-2 py-0.5 rounded font-mono-hud text-[10px] font-bold border"
+              style={{
+                backgroundColor: hasKeyboard ? 'rgba(22,163,74,0.2)' : 'rgba(185,28,28,0.22)',
+                borderColor: hasKeyboard ? '#4ade80' : '#f87171',
+                color: hasKeyboard ? '#86efac' : '#fecaca',
+              }}
+            >
+              ⌨️ KEYBOARD: {hasKeyboard ? 'CONNECTED' : 'MISSING'}
+            </span>
+            <span
+              data-testid="chrome-mouse-status"
+              className="px-2 py-0.5 rounded font-mono-hud text-[10px] font-bold border"
+              style={{
+                backgroundColor: hasMouse ? 'rgba(22,163,74,0.2)' : 'rgba(185,28,28,0.22)',
+                borderColor: hasMouse ? '#4ade80' : '#f87171',
+                color: hasMouse ? '#86efac' : '#fecaca',
+              }}
+            >
+              🖱️ MOUSE: {hasMouse ? 'CONNECTED' : 'MISSING'}
+            </span>
           </div>
 
           <button
@@ -122,21 +168,47 @@ export const ChromeComputerModal: FC<ChromeComputerModalProps> = ({ onClose }) =
             onClick={onClose}
             className="px-3 py-1 rounded bg-[#ea4335] hover:bg-[#f25c50] text-white font-mono-hud text-xs font-bold cursor-pointer"
           >
-            ✕ POWER OFF [ESC]
+            ✕ POWER OFF · PC: [ESC] | Mobile: [TAP]
           </button>
         </div>
+
+        {/* Peripheral Craft Banner when Keyboard or Mouse hasn't been crafted yet */}
+        {(!hasKeyboard || !hasMouse) && (
+          <div className="px-3 py-2 bg-[#451a03] border-b border-[#f59e0b]/60 flex flex-wrap items-center justify-between gap-2">
+            <div className="font-mono-hud text-xs text-[#fef3c7]">
+              ⚠️ {!hasKeyboard && !hasMouse
+                ? 'Craft a Field Keyboard (to type) and Optical Mouse (to click links/buttons) in Workbench!'
+                : !hasKeyboard
+                  ? 'Craft a Tactile Field Keyboard in Workbench to type searches & URLs!'
+                  : 'Craft an Optical Field Mouse in Workbench to click links & bookmarks!'}
+            </div>
+            <button
+              type="button"
+              onClick={onOpenCrafting}
+              className="px-3 py-1 bg-[#f59e0b] hover:bg-[#fbbf24] text-[#06080b] font-mono-hud text-xs font-bold uppercase rounded cursor-pointer"
+            >
+              🔨 OPEN WORKBENCH TO CRAFT (PC: [C] | Mobile: [CRAFT])
+            </button>
+          </div>
+        )}
 
         {/* Chrome Omnibox Bar */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            handleNavigate(addressInput);
+            handleNavigate(addressInput, false);
           }}
           className="flex flex-wrap items-center gap-2 px-3 py-2 bg-[#35363a] border-b border-[#4a4d52]"
         >
           <button
             type="button"
-            onClick={() => setMode('search')}
+            onClick={() => {
+              if (!hasMouse) {
+                setErrorMsg('🖱️ MOUSE NOT CRAFTED! Craft "Optical Field Mouse" to click toolbar buttons.');
+                return;
+              }
+              setMode('search');
+            }}
             className="px-2.5 py-1 rounded bg-[#202124] hover:bg-[#292a2d] text-[#e8eaed] text-xs font-medium cursor-pointer"
             title="Home / Search"
           >
@@ -146,14 +218,22 @@ export const ChromeComputerModal: FC<ChromeComputerModalProps> = ({ onClose }) =
           <input
             type="text"
             value={addressInput}
-            onChange={(e) => setAddressInput(e.target.value)}
-            placeholder="Search Google or type a URL (e.g. wikipedia.org)..."
-            className="flex-1 min-w-[200px] px-3.5 py-1.5 rounded-full bg-[#202124] border border-[#5f6368] text-sm text-[#e8eaed] focus:outline-none focus:border-[#8ab4f8]"
+            readOnly={!hasKeyboard}
+            onChange={(e) => {
+              if (hasKeyboard) setAddressInput(e.target.value);
+            }}
+            placeholder={
+              hasKeyboard
+                ? 'Search Google or type a URL (e.g. wikipedia.org)...'
+                : '⌨️ Craft Tactile Field Keyboard in Workbench to type...'
+            }
+            className="flex-1 min-w-[200px] px-3.5 py-1.5 rounded-full bg-[#202124] border border-[#5f6368] text-sm text-[#e8eaed] focus:outline-none focus:border-[#8ab4f8] disabled:opacity-60"
           />
 
           <button
             type="submit"
-            className="px-4 py-1.5 rounded-full bg-[#4285f4] hover:bg-[#5a95f5] text-white text-xs font-bold cursor-pointer"
+            disabled={!hasMouse || !hasKeyboard}
+            className="px-4 py-1.5 rounded-full bg-[#4285f4] hover:bg-[#5a95f5] disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-bold cursor-pointer"
           >
             SEARCH / GO
           </button>
@@ -161,7 +241,10 @@ export const ChromeComputerModal: FC<ChromeComputerModalProps> = ({ onClose }) =
           {readerPage && (
             <button
               type="button"
-              onClick={() => setMode(mode === 'iframe' ? 'reader' : 'iframe')}
+              onClick={() => {
+                if (!hasMouse) return;
+                setMode(mode === 'iframe' ? 'reader' : 'iframe');
+              }}
               className="px-3 py-1.5 rounded bg-[#202124] border border-[#5f6368] text-xs text-[#8ab4f8] font-medium cursor-pointer"
             >
               {mode === 'iframe' ? '📄 READER VIEW' : '🖼️ EMBED VIEW'}
@@ -175,7 +258,7 @@ export const ChromeComputerModal: FC<ChromeComputerModalProps> = ({ onClose }) =
             <button
               key={bm.label}
               type="button"
-              onClick={() => handleNavigate(bm.queryOrUrl)}
+              onClick={() => handleNavigate(bm.queryOrUrl, true)}
               className="px-2.5 py-0.5 rounded hover:bg-[#3c4043] text-[#bdc1c6] cursor-pointer"
             >
               {bm.icon} {bm.label}

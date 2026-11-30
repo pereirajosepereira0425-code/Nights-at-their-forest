@@ -7,11 +7,13 @@ import { DownloadAppModal } from './components/DownloadAppModal';
 import { GameHud } from './components/GameHud';
 import { GameModal } from './components/GameModal';
 import { MobileControls } from './components/MobileControls';
+import { SaveSlotsModal } from './components/SaveSlotsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { MATERIALS_CATALOG } from './game/catalogMaterials';
 import { RECIPES_CATALOG } from './game/catalogRecipes';
 import { createForestHorrorEngine, type ForestHorrorEngine } from './game/engine';
 import { createInitialBodyParts } from './game/rules';
+import { loadSaveSlots, type SaveSlot } from './game/saveSystem';
 import type { HudSnapshot } from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
@@ -108,6 +110,8 @@ export default function App() {
   const [craftingOpen, setCraftingOpen] = useState(false);
   const [boneViewerOpen, setBoneViewerOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
+  const [savesOpen, setSavesOpen] = useState(false);
+  const [saveSlots, setSaveSlots] = useState<SaveSlot[]>(() => loadSaveSlots());
 
   const [hud, setHud] = useState<HudSnapshot>(() => {
     const autostart =
@@ -147,6 +151,7 @@ export default function App() {
       craftingOpen ||
       boneViewerOpen ||
       downloadOpen ||
+      savesOpen ||
       Boolean(hud.activeChestId) ||
       Boolean(hud.activeComputerId)
     ) {
@@ -154,7 +159,15 @@ export default function App() {
         document.exitPointerLock?.();
       }
     }
-  }, [craftingOpen, boneViewerOpen, downloadOpen, hud.activeChestId, hud.activeComputerId]);
+  }, [craftingOpen, boneViewerOpen, downloadOpen, savesOpen, hud.activeChestId, hud.activeComputerId]);
+
+  const openSavesManager = () => {
+    setCraftingOpen(false);
+    setBoneViewerOpen(false);
+    setDownloadOpen(false);
+    setSaveSlots(engineRef.current?.getSaveSlots() ?? loadSaveSlots());
+    setSavesOpen(true);
+  };
 
   // Shortcuts: [C] Craft, [K] Bone Viewer, [Esc] close open modals
   useEffect(() => {
@@ -168,7 +181,8 @@ export default function App() {
         hud.phase === 'playing' &&
         !hud.activeChestId &&
         !hud.activeComputerId &&
-        !downloadOpen
+        !downloadOpen &&
+        !savesOpen
       ) {
         e.preventDefault();
         setBoneViewerOpen(false);
@@ -179,13 +193,16 @@ export default function App() {
         hud.phase === 'playing' &&
         !hud.activeChestId &&
         !hud.activeComputerId &&
-        !downloadOpen
+        !downloadOpen &&
+        !savesOpen
       ) {
         e.preventDefault();
         setCraftingOpen(false);
         setBoneViewerOpen((prev) => !prev);
       } else if (e.code === 'Escape' && !e.repeat) {
-        if (downloadOpen) {
+        if (savesOpen) {
+          setSavesOpen(false);
+        } else if (downloadOpen) {
           setDownloadOpen(false);
         } else if (hud.activeComputerId) {
           engineRef.current?.closeComputer();
@@ -199,7 +216,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.phase, hud.activeChestId, hud.activeComputerId, craftingOpen, boneViewerOpen, downloadOpen]);
+  }, [hud.phase, hud.activeChestId, hud.activeComputerId, craftingOpen, boneViewerOpen, downloadOpen, savesOpen]);
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-[#06080b]">
@@ -226,6 +243,8 @@ export default function App() {
           playerName={hud.localPlayerName}
           onJoinRoom={(code, name) => engineRef.current?.joinRoom(code, name)}
           onOpenDownload={() => setDownloadOpen(true)}
+          onOpenSaves={openSavesManager}
+          saveCount={saveSlots.length}
           bestPages={hud.bestPages}
           bestTimeSeconds={hud.bestTimeSeconds}
         />
@@ -260,6 +279,8 @@ export default function App() {
               setCraftingOpen(false);
               setBoneViewerOpen(true);
             }}
+            onOpenSaves={openSavesManager}
+            onInteract={() => engineRef.current?.triggerInteract()}
             onToggleBuildMode={() => engineRef.current?.toggleBuildMode()}
             onConfirmBuild={() => engineRef.current?.confirmBuild()}
             onHunt={() => engineRef.current?.triggerHunt()}
@@ -268,6 +289,7 @@ export default function App() {
           {mobileControlsEnabled &&
             !craftingOpen &&
             !boneViewerOpen &&
+            !savesOpen &&
             !hud.activeChestId &&
             !hud.activeComputerId && (
               <MobileControls
@@ -327,7 +349,14 @@ export default function App() {
           )}
 
           {hud.activeComputerId && (
-            <ChromeComputerModal onClose={() => engineRef.current?.closeComputer()} />
+            <ChromeComputerModal
+              hud={hud}
+              onOpenCrafting={() => {
+                engineRef.current?.closeComputer();
+                setCraftingOpen(true);
+              }}
+              onClose={() => engineRef.current?.closeComputer()}
+            />
           )}
         </>
       )}
@@ -352,6 +381,46 @@ export default function App() {
           onToggleCreative={() => engineRef.current?.toggleCreativeMode()}
           onJoinRoom={(code, name) => engineRef.current?.joinRoom(code, name)}
           onOpenDownload={() => setDownloadOpen(true)}
+          onOpenSaves={openSavesManager}
+          saveCount={saveSlots.length}
+        />
+      )}
+
+      {savesOpen && (
+        <SaveSlotsModal
+          hud={hud}
+          currentRunId={engineRef.current?.getRunId() ?? ''}
+          slots={saveSlots}
+          canSaveCurrent={hud.phase === 'playing' || hud.phase === 'paused'}
+          onSaveNew={(name) => {
+            if (!engineRef.current) return;
+            setSaveSlots(engineRef.current.saveToNewSlot(name));
+          }}
+          onReplaceSlot={(slotId) => {
+            if (!engineRef.current) return;
+            setSaveSlots(engineRef.current.replaceSaveSlotById(slotId));
+          }}
+          onLoadSlot={(slotId) => {
+            if (!engineRef.current) return;
+            if (engineRef.current.loadSaveSlotById(slotId)) {
+              setTouchSprint(false);
+              setCraftingOpen(false);
+              setBoneViewerOpen(false);
+              setSavesOpen(false);
+            }
+          }}
+          onDeleteSlot={(slotId) => {
+            if (!engineRef.current) return;
+            setSaveSlots(engineRef.current.deleteSaveSlotById(slotId));
+          }}
+          onNewGame={() => {
+            setTouchSprint(false);
+            setCraftingOpen(false);
+            setBoneViewerOpen(false);
+            setSavesOpen(false);
+            engineRef.current?.restart();
+          }}
+          onClose={() => setSavesOpen(false)}
         />
       )}
 

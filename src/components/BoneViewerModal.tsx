@@ -177,7 +177,7 @@ export const BoneViewerModal: FC<BoneViewerModalProps> = ({
               onClick={onClose}
               className="px-3 py-1.5 bg-[#1e293b] hover:bg-[#334155] border border-[#475569] font-mono-hud text-xs font-bold text-[#f8fafc] cursor-pointer"
             >
-              CLOSE [K / ESC]
+              CLOSE · PC: [K / ESC] | Mobile: [TAP]
             </button>
           </div>
         </div>

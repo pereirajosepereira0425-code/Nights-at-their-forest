@@ -142,8 +142,10 @@ export class HorrorAudioEngine {
       return;
     }
     const t = this.ctx.currentTime;
-    const targetStatic = paused ? 0 : Math.pow(staticIntensity, 1.5) * 0.14;
-    const targetDrone = paused ? 0.01 : (isNight ? 0.055 : 0.025) + staticIntensity * 0.09;
+    const targetStatic = paused ? 0 : Math.pow(staticIntensity, 1.5) * 0.14 + (weather === 'red_moon' ? 0.025 : 0);
+    const targetDrone = paused
+      ? 0.01
+      : (weather === 'red_moon' ? 0.1 : isNight ? 0.055 : 0.025) + staticIntensity * 0.09;
 
     const windVol = paused
       ? 0
@@ -151,12 +153,15 @@ export class HorrorAudioEngine {
         ? 0.13
         : weather === 'thunderstorm'
           ? 0.11
-          : weather === 'rain'
-            ? 0.07
-            : weather === 'summer'
-              ? 0.025
-              : 0.045;
-    const windFreq = weather === 'snow' ? 620 : weather === 'thunderstorm' ? 490 : 340;
+          : weather === 'red_moon'
+            ? 0.095
+            : weather === 'rain'
+              ? 0.07
+              : weather === 'summer'
+                ? 0.025
+                : 0.045;
+    const windFreq =
+      weather === 'snow' ? 620 : weather === 'thunderstorm' ? 490 : weather === 'red_moon' ? 250 : 340;
     const rainVol = paused
       ? 0
       : weather === 'thunderstorm'
@@ -167,7 +172,11 @@ export class HorrorAudioEngine {
 
     this.staticGain.gain.setTargetAtTime(targetStatic, t, 0.08);
     this.droneGain.gain.setTargetAtTime(targetDrone, t, 0.12);
-    this.droneOsc.frequency.setTargetAtTime(50 + staticIntensity * 22, t, 0.15);
+    this.droneOsc.frequency.setTargetAtTime(
+      (weather === 'red_moon' ? 42 : 50) + staticIntensity * 22,
+      t,
+      0.15,
+    );
     this.windGain.gain.setTargetAtTime(windVol, t, 0.25);
     this.windFilter.frequency.setTargetAtTime(windFreq, t, 0.3);
     this.rainGain.gain.setTargetAtTime(rainVol, t, 0.25);
@@ -242,6 +251,25 @@ export class HorrorAudioEngine {
     sg.connect(this.masterGain);
     sub.start(t);
     sub.stop(t + 1.5);
+  }
+
+  public playRedMoonWarning(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    [110, 103.83, 73.42].forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, t + idx * 0.14);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.85, t + idx * 0.14 + 0.9);
+      g.gain.setValueAtTime(0.18, t + idx * 0.14);
+      g.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.14 + 0.95);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t + idx * 0.14);
+      osc.stop(t + idx * 0.14 + 1.0);
+    });
   }
 
   public playJump(): void {

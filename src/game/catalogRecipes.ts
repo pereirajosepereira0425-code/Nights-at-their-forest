@@ -235,6 +235,32 @@ function buildRecipesCatalog(): CraftRecipe[] {
       placeableKind: 'computer',
     },
     {
+      id: 'rec_chrome_keyboard',
+      name: 'Tactile Field Keyboard',
+      category: 'tool',
+      tier: 1,
+      emoji: '⌨️',
+      description: 'Craftable QWERTY keyboard. Plugs into the Chrome Field Terminal so you can type live searches & URLs.',
+      ingredients: [
+        { materialId: pickMat('wood', 0), count: 1 },
+        { materialId: pickMat('metal', 0), count: 1 },
+        { materialId: pickMat('fabric', 0), count: 1 },
+      ],
+    },
+    {
+      id: 'rec_chrome_mouse',
+      name: 'Optical Field Mouse',
+      category: 'tool',
+      tier: 1,
+      emoji: '🖱️',
+      description: 'Craftable optical mouse. Plugs into the Chrome Field Terminal so you can click links, tabs & buttons.',
+      ingredients: [
+        { materialId: pickMat('stone', 0), count: 1 },
+        { materialId: pickMat('tech', 0), count: 1 },
+        { materialId: pickMat('fabric', 0), count: 1 },
+      ],
+    },
+    {
       id: 'rec_med_bandage',
       name: 'Bandage',
       category: 'medical',

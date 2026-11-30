@@ -296,10 +296,20 @@ export function createStructureMesh(
     );
     logoCore.position.set(0, 1.13, -0.038);
     const keyboard = new THREE.Mesh(
-      new THREE.BoxGeometry(0.68, 0.04, 0.22),
+      new THREE.BoxGeometry(0.56, 0.04, 0.2),
       new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 }),
     );
-    keyboard.position.set(0, 0.74, 0.18);
+    keyboard.position.set(-0.08, 0.74, 0.18);
+    const mousepad = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.012, 0.24),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8 }),
+    );
+    mousepad.position.set(0.36, 0.726, 0.18);
+    const mouseBody = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.045, 0.13),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.45, roughness: 0.3 }),
+    );
+    mouseBody.position.set(0.36, 0.752, 0.18);
     const tower = new THREE.Mesh(
       new THREE.BoxGeometry(0.24, 0.48, 0.44),
       new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.6, roughness: 0.4 }),
@@ -307,7 +317,7 @@ export function createStructureMesh(
     tower.position.set(0.48, 0.96, -0.05);
     const screenLight = new THREE.PointLight(0x38bdf8, 1.6, 7, 1.8);
     screenLight.position.set(0, 1.15, 0.25);
-    g.add(desk, stand, monitorFrame, screen, screenFront, logoRing, logoCore, keyboard, tower, screenLight);
+    g.add(desk, stand, monitorFrame, screen, screenFront, logoRing, logoCore, keyboard, mousepad, mouseBody, tower, screenLight);
   }
 
   return g;

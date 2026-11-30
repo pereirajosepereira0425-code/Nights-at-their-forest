@@ -43,6 +43,14 @@ import {
   useMedicalTool as simUseMedicalTool,
   useOrEquipCraftedItem,
 } from './rules';
+import {
+  deleteSaveSlot,
+  loadSaveSlots,
+  replaceSaveSlot,
+  restoreSimulationFromSave,
+  saveNewSlot,
+  type SaveSlot,
+} from './saveSystem';
 import { createWorldTextures } from './textures';
 import type {
   BodyPartId,
@@ -52,6 +60,7 @@ import type {
   MedicalToolId,
   QualityPreset,
   SimulationState,
+  WeatherKind,
 } from './types';
 import { generateWorldLayout, groundHeightAt } from './worldData';
 
@@ -103,6 +112,12 @@ export interface ForestHorrorEngine {
   closeComputer: () => void;
   transferChest: (chestId: string, itemKey: string, dir: 'deposit' | 'withdraw', amount?: number) => void;
   joinRoom: (roomCode: string, playerName?: string) => void;
+  getRunId: () => string;
+  getSaveSlots: () => SaveSlot[];
+  saveToNewSlot: (name: string) => SaveSlot[];
+  replaceSaveSlotById: (slotId: string) => SaveSlot[];
+  loadSaveSlotById: (slotId: string) => boolean;
+  deleteSaveSlotById: (slotId: string) => SaveSlot[];
   dispose: () => void;
 }
 
@@ -239,13 +254,28 @@ export function createForestHorrorEngine(
   }
   document.body.dataset.state = sim.phase;
 
-  // Enemies Visuals
+  let runId = `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+  // Enemies Visuals (synced dynamically for Red Moon spawns & Save/Load)
   const enemyVisuals = new Map<string, EnemyVisual>();
-  for (const e of sim.enemies) {
-    const vis = createEnemyVisual(e, textures, !isSoftwareGl);
-    scene.add(vis.root);
-    enemyVisuals.set(e.id, vis);
+  function syncEnemiesVisuals(): void {
+    const aliveIds = new Set<string>();
+    for (const e of sim.enemies) {
+      aliveIds.add(e.id);
+      if (!enemyVisuals.has(e.id)) {
+        const vis = createEnemyVisual(e, textures, !isSoftwareGl);
+        scene.add(vis.root);
+        enemyVisuals.set(e.id, vis);
+      }
+    }
+    for (const [id, vis] of enemyVisuals.entries()) {
+      if (!aliveIds.has(id)) {
+        scene.remove(vis.root);
+        enemyVisuals.delete(id);
+      }
+    }
   }
+  syncEnemiesVisuals();
 
   // Animals Visuals
   const animalVisuals = new Map<string, AnimalVisual>();
@@ -632,6 +662,7 @@ export function createForestHorrorEngine(
   let lastStructCount = sim.structures.length;
   let lastRemoteCount = sim.remotePlayers.length;
   let lastToast: string | null = sim.statusToast;
+  let lastWeather: WeatherKind = sim.weather;
 
   // WebSocket Co-op Multiplayer Client
   const mpClient = new MultiplayerClient(sim.localPlayerId, {
@@ -729,7 +760,8 @@ export function createForestHorrorEngine(
       sim.player.buildMode !== lastBuildMode ||
       sim.structures.length !== lastStructCount ||
       sim.remotePlayers.length !== lastRemoteCount ||
-      sim.statusToast !== lastToast;
+      sim.statusToast !== lastToast ||
+      sim.weather !== lastWeather;
 
     if (!force && !changed && now - lastHudSync < 90) return;
 
@@ -750,6 +782,7 @@ export function createForestHorrorEngine(
     lastStructCount = sim.structures.length;
     lastRemoteCount = sim.remotePlayers.length;
     lastToast = sim.statusToast;
+    lastWeather = sim.weather;
 
     const guide = computeTargetGuidance(sim);
     const totalMaterialsFound = Object.values(sim.inventory).filter((c) => c > 0).length;
@@ -865,6 +898,7 @@ export function createForestHorrorEngine(
   }
 
   function resetSimulationToPlaying(): void {
+    runId = `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     bestPages = Math.max(bestPages, sim.bestPages);
     if (sim.bestTimeSeconds !== null) {
       bestTime = bestTime === null ? sim.bestTimeSeconds : Math.min(bestTime, sim.bestTimeSeconds);
@@ -891,6 +925,7 @@ export function createForestHorrorEngine(
     touchSprint = false;
     syncInfiniteChunkVisuals();
     syncStructuresVisuals();
+    syncEnemiesVisuals();
     const sp = sim.player;
     currentCamPos.set(
       sp.x + Math.sin(sp.yaw) * 4.6 + Math.cos(sp.yaw) * 0.65,
@@ -1144,6 +1179,8 @@ export function createForestHorrorEngine(
         spawnParticleBurst(ev.x ?? 0, (ev.y ?? 0) + 0.08, ev.z ?? 0, 3, 0.35, 0.3, 0.22, 1.4, 0.9, 0.35, 0.7);
       } else if (ev.type === 'thunder_strike') {
         audio.playThunder();
+      } else if (ev.type === 'red_moon_rise') {
+        audio.playRedMoonWarning();
       } else if (ev.type === 'jump') {
         audio.playJump();
         spawnParticleBurst(ev.x ?? 0, (ev.y ?? 0) + 0.1, ev.z ?? 0, 5, 0.65, 0.7, 0.6, 2.0, 1.2, 0.4, 0.8);
@@ -1221,7 +1258,7 @@ export function createForestHorrorEngine(
         frameId = window.setTimeout(poll, 10);
       } else {
         gl.deleteSync(sync);
-        frameId = window.setTimeout(cb, 150);
+        frameId = window.setTimeout(cb, 220);
       }
     };
     frameId = window.setTimeout(poll, 10);
@@ -1281,6 +1318,7 @@ export function createForestHorrorEngine(
 
     handleSimEvents(simEvents);
     syncInfiniteChunkVisuals();
+    syncEnemiesVisuals();
 
     // Multiplayer State Broadcast (12Hz)
     if (sim.phase === 'playing' && sim.multiplayerConnected) {
@@ -1329,7 +1367,9 @@ export function createForestHorrorEngine(
 
     const skyC = scene.background as THREE.Color;
     skyC.setHex(atmo.skyHex);
-    if (sim.weather === 'snow') {
+    if (sim.weather === 'red_moon') {
+      skyC.lerp(new THREE.Color(0x5c0612), 0.72);
+    } else if (sim.weather === 'snow') {
       skyC.lerp(new THREE.Color(0x93c5fd), 0.22);
     } else if (sim.weather === 'summer') {
       skyC.lerp(new THREE.Color(0xf59e0b), 0.16);
@@ -1341,26 +1381,48 @@ export function createForestHorrorEngine(
     if (scene.fog && 'density' in scene.fog) {
       const fog = scene.fog as THREE.FogExp2;
       fog.color.copy(skyC);
+      if (sim.weather === 'red_moon') {
+        fog.color.lerp(new THREE.Color(0x45050d), 0.55);
+      }
       const weatherFog =
-        sim.weather === 'snow' || sim.weather === 'thunderstorm'
-          ? 0.006
-          : sim.weather === 'summer'
-            ? -0.004
-            : 0.002;
+        sim.weather === 'red_moon'
+          ? 0.005
+          : sim.weather === 'snow' || sim.weather === 'thunderstorm'
+            ? 0.006
+            : sim.weather === 'summer'
+              ? -0.004
+              : 0.002;
       fog.density = Math.max(0.011, Math.min(atmo.fogBaseDensity, darkParams.fogDensity) + weatherFog);
     }
-    hemiLight.color.setHex(atmo.hemiSkyHex);
-    hemiLight.groundColor.setHex(atmo.hemiGroundHex);
+    hemiLight.color.setHex(sim.weather === 'red_moon' ? 0x991b1b : atmo.hemiSkyHex);
+    hemiLight.groundColor.setHex(sim.weather === 'red_moon' ? 0x1a0408 : atmo.hemiGroundHex);
     hemiLight.intensity = Math.max(atmo.hemiBaseIntensity, darkParams.hemiIntensity) + sim.lightningFlash * 2.4;
 
-    moonLight.color.setHex(sim.weather === 'summer' ? 0xffd27d : atmo.sunColorHex);
-    moonLight.intensity = atmo.sunIntensity + (sim.weather === 'summer' ? 0.45 : 0) + sim.lightningFlash * 3.2;
+    moonLight.color.setHex(
+      sim.weather === 'red_moon'
+        ? 0xff3b3b
+        : sim.weather === 'summer'
+          ? 0xffd27d
+          : atmo.sunColorHex,
+    );
+    moonLight.intensity =
+      (sim.weather === 'red_moon' ? 1.45 : atmo.sunIntensity + (sim.weather === 'summer' ? 0.45 : 0)) +
+      sim.lightningFlash * 3.2;
     moonLight.position.set(
       sim.player.x + Math.cos(atmo.sunAngleRad) * 34,
       Math.max(18, Math.sin(atmo.sunAngleRad) * 42 + 24),
       sim.player.z - 26,
     );
-    moonDisc.visible = atmo.sunStrength < 0.35;
+    const moonMat = moonDisc.material as THREE.MeshBasicMaterial;
+    if (sim.weather === 'red_moon') {
+      moonMat.color.setHex(0xef4444);
+      moonDisc.scale.setScalar(1.42);
+      moonDisc.visible = true;
+    } else {
+      moonMat.color.setHex(0xdbeafe);
+      moonDisc.scale.setScalar(1);
+      moonDisc.visible = atmo.sunStrength < 0.35;
+    }
 
     // 3D Rain / Thunderstorm / Snow Particle Field
     const isRain = sim.weather === 'rain' || sim.weather === 'thunderstorm';
@@ -1700,6 +1762,7 @@ export function createForestHorrorEngine(
       resetSimulationToPlaying();
     },
     returnToTitle: () => {
+      runId = `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       const savedCreative = sim.creativeMode;
       const savedRoom = sim.roomCode;
       const savedName = sim.localPlayerName;
@@ -1713,6 +1776,7 @@ export function createForestHorrorEngine(
       justPressedQueue.clear();
       syncInfiniteChunkVisuals();
       syncStructuresVisuals();
+      syncEnemiesVisuals();
       syncBodyState('title');
       audio.updateAmbience(0, true);
       pushHud(true);
@@ -1853,6 +1917,65 @@ export function createForestHorrorEngine(
       mpClient.connect(cleanedCode, serializeLocalToRemoteState(sim));
       setToast(sim, `🌐 JOINING CO-OP ROOM: ${cleanedCode}`);
       pushHud(true);
+    },
+    getRunId: () => runId,
+    getSaveSlots: () => loadSaveSlots(),
+    saveToNewSlot: (name: string) => {
+      const res = saveNewSlot(sim, name, runId);
+      setToast(sim, `💾 SAVED: ${res.slot.name.toUpperCase()}`);
+      pushHud(true);
+      return res.slots;
+    },
+    replaceSaveSlotById: (slotId: string) => {
+      const res = replaceSaveSlot(slotId, sim, runId);
+      if (res.slot) {
+        setToast(sim, `💾 REPLACED SAVE: ${res.slot.name.toUpperCase()}`);
+      }
+      pushHud(true);
+      return res.slots;
+    },
+    loadSaveSlotById: (slotId: string) => {
+      const slots = loadSaveSlots();
+      const target = slots.find((s) => s.id === slotId);
+      if (!target) return false;
+      const restored = restoreSimulationFromSave(target.payload, bestPages, bestTime);
+      Object.assign(sim, restored);
+      runId = target.runId;
+      darkState.adaptation = 0;
+      darkState.darkDuration = 0;
+      currentAdaptationPct = 0;
+      scotopicUniforms.uScotopicAdapt.value = 0;
+      keysHeld.clear();
+      justPressedQueue.clear();
+      virtualMoveX = 0;
+      virtualMoveY = 0;
+      touchSprint = false;
+      syncInfiniteChunkVisuals();
+      syncStructuresVisuals();
+      syncEnemiesVisuals();
+      const sp = sim.player;
+      currentCamPos.set(
+        sp.x + Math.sin(sp.yaw) * 4.6 + Math.cos(sp.yaw) * 0.65,
+        sp.y + 2.25,
+        sp.z + Math.cos(sp.yaw) * 4.6 - Math.sin(sp.yaw) * 0.65,
+      );
+      currentCamLook.set(
+        sp.x - Math.sin(sp.yaw) * 4.5,
+        sp.y + 1.55,
+        sp.z - Math.cos(sp.yaw) * 4.5,
+      );
+      syncBodyState('playing');
+      audio.unlock();
+      mpClient.connect(sim.roomCode, serializeLocalToRemoteState(sim));
+      renderer.domElement.focus();
+      pushHud(true);
+      return true;
+    },
+    deleteSaveSlotById: (slotId: string) => {
+      const next = deleteSaveSlot(slotId);
+      setToast(sim, '🗑️ SAVE SLOT DELETED');
+      pushHud(true);
+      return next;
     },
     dispose: () => {
       disposed = true;

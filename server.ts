@@ -188,46 +188,60 @@ async function startServer(): Promise<void> {
       ]);
 
       if (ddgResp.status === 'fulfilled' && ddgResp.value.ok) {
-        const ddg = (await ddgResp.value.json()) as {
-          Heading?: string;
-          AbstractText?: string;
-          AbstractURL?: string;
-          RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
-        };
-        if (ddg.AbstractText && ddg.AbstractURL) {
-          results.push({
-            title: ddg.Heading || q,
-            url: ddg.AbstractURL,
-            snippet: ddg.AbstractText,
-            source: 'Google / DDG Answer',
-          });
-        }
-        if (Array.isArray(ddg.RelatedTopics)) {
-          for (const topic of ddg.RelatedTopics.slice(0, 4)) {
-            if (topic.Text && topic.FirstURL) {
+        try {
+          const ddgText = await ddgResp.value.text();
+          if (ddgText.trim().startsWith('{')) {
+            const ddg = JSON.parse(ddgText) as {
+              Heading?: string;
+              AbstractText?: string;
+              AbstractURL?: string;
+              RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
+            };
+            if (ddg.AbstractText && ddg.AbstractURL) {
               results.push({
-                title: topic.Text.split(' - ')[0] || topic.Text.slice(0, 60),
-                url: topic.FirstURL,
-                snippet: topic.Text,
-                source: 'Web Result',
+                title: ddg.Heading || q,
+                url: ddg.AbstractURL,
+                snippet: ddg.AbstractText,
+                source: 'Google / DDG Answer',
               });
             }
+            if (Array.isArray(ddg.RelatedTopics)) {
+              for (const topic of ddg.RelatedTopics.slice(0, 4)) {
+                if (topic.Text && topic.FirstURL) {
+                  results.push({
+                    title: topic.Text.split(' - ')[0] || topic.Text.slice(0, 60),
+                    url: topic.FirstURL,
+                    snippet: topic.Text,
+                    source: 'Web Result',
+                  });
+                }
+              }
+            }
           }
+        } catch {
+          // Ignore non-JSON DuckDuckGo instant answer payload
         }
       }
 
       if (wikiResp.status === 'fulfilled' && wikiResp.value.ok) {
-        const wiki = (await wikiResp.value.json()) as {
-          query?: { search?: Array<{ title: string; snippet: string; pageid: number }> };
-        };
-        const list = wiki.query?.search ?? [];
-        for (const item of list) {
-          results.push({
-            title: item.title,
-            url: `https://en.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`,
-            snippet: decodeHtmlEntities(item.snippet.replace(/<[^>]+>/g, '')),
-            source: 'Wikipedia',
-          });
+        try {
+          const wikiText = await wikiResp.value.text();
+          if (wikiText.trim().startsWith('{')) {
+            const wiki = JSON.parse(wikiText) as {
+              query?: { search?: Array<{ title: string; snippet: string; pageid: number }> };
+            };
+            const list = wiki.query?.search ?? [];
+            for (const item of list) {
+              results.push({
+                title: item.title,
+                url: `https://en.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`,
+                snippet: decodeHtmlEntities(item.snippet.replace(/<[^>]+>/g, '')),
+                source: 'Wikipedia',
+              });
+            }
+          }
+        } catch {
+          // Ignore malformed Wikipedia JSON payload
         }
       }
 

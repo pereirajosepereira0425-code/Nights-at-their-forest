@@ -43,7 +43,7 @@ export const ChestModal: FC<ChestModalProps> = ({ hud, onTransfer, onClose }) =>
             onClick={onClose}
             className="px-3 py-1 bg-[#1e293b] hover:bg-[#334155] border border-[#475569] font-mono-hud text-xs font-bold text-[#f8fafc] cursor-pointer"
           >
-            CLOSE [ESC]
+            CLOSE · PC: [ESC] | Mobile: [TAP]
           </button>
         </div>
 

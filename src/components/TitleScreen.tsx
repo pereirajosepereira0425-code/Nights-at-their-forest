@@ -11,6 +11,8 @@ interface TitleScreenProps {
   playerName: string;
   onJoinRoom: (roomCode: string, playerName?: string) => void;
   onOpenDownload: () => void;
+  onOpenSaves: () => void;
+  saveCount: number;
   bestPages: number;
   bestTimeSeconds: number | null;
 }
@@ -25,6 +27,8 @@ export const TitleScreen: FC<TitleScreenProps> = ({
   playerName,
   onJoinRoom,
   onOpenDownload,
+  onOpenSaves,
+  saveCount,
   bestPages,
   bestTimeSeconds,
 }) => {
@@ -138,6 +142,18 @@ export const TitleScreen: FC<TitleScreenProps> = ({
 
           <button
             type="button"
+            data-testid="open-saves-title"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenSaves();
+            }}
+            className="px-4 py-3 bg-[#0f172a]/95 hover:bg-[#1e293b] border-2 border-[#38bdf8]/75 text-[#e0f2fe] font-mono-hud text-xs font-bold tracking-wider uppercase cursor-pointer"
+          >
+            💾 SAVES / LOAD ({saveCount})
+          </button>
+
+          <button
+            type="button"
             data-testid="open-download-modal"
             onClick={(e) => {
               e.currentTarget.blur();
@@ -197,9 +213,9 @@ export const TitleScreen: FC<TitleScreenProps> = ({
         </div>
       </div>
 
-      {/* Flat borderless single-line control hint */}
-      <div className="w-full text-center font-mono-hud text-[11px] sm:text-xs tracking-wider text-[#cbd5e1]/85 hud-text-stroke">
-        WASD Move · Shift Sprint · F Torch · E Interact/Chrome · C Craft (500) · K Bone Viewer · B Build · H Hunt
+      {/* Dual PC + Mobile single-line control hint */}
+      <div className="w-full text-center font-mono-hud text-[10px] sm:text-xs tracking-wider text-[#cbd5e1]/90 hud-text-stroke">
+        PC: WASD Move · Shift Run · F Torch · E Use/Chrome · C Craft · K Bones · H Hunt | Mobile: Joystick + [USE] [CRAFT] [MEDS] [HUNT]
       </div>
     </div>
   );

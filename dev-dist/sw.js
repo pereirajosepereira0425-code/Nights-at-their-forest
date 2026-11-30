@@ -81,11 +81,12 @@ define(['./workbox-25613826'], (function (workbox) { 'use strict';
     "revision": "3ca0b8505b4bec776b69afdba2768812"
   }, {
     "url": "/index.html",
-    "revision": "0.70tnnvkabh"
+    "revision": "0.0er77ao2kc8"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
-    allowlist: [/^\/$/]
+    allowlist: [/^\/$/],
+    denylist: [/^\/api\//, /^\/ws/]
   }));
   workbox.registerRoute(/^\/assets\/.*\.(?:gltf|glb|bin|jpg|png|obj|mtl)$/i, new workbox.CacheFirst({
     "cacheName": "forest-assets-cache",

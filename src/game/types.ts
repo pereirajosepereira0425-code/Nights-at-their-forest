@@ -8,7 +8,7 @@ export type EnemyKind = 'watcher' | 'crawler' | 'wisp';
 
 export type TimePhase = 'day' | 'dusk' | 'night' | 'dawn';
 
-export type WeatherKind = 'clear' | 'rain' | 'thunderstorm' | 'snow' | 'summer';
+export type WeatherKind = 'clear' | 'rain' | 'thunderstorm' | 'snow' | 'summer' | 'red_moon';
 
 export type MaterialCategory =
   | 'wood'
@@ -380,6 +380,7 @@ export type SimEventType =
   | 'water_purified'
   | 'purifier_attached'
   | 'thunder_strike'
+  | 'red_moon_rise'
   | 'frostbite_damage'
   | 'heart_attack'
   | 'blood_loss_death'

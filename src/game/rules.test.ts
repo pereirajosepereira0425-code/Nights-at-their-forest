@@ -5,6 +5,7 @@ import {
   applyIncomingMedicalAction,
   applyPlayerDamage,
   createInitialSimulationState,
+  cycleWeather,
   isPointInFlashlightBeam,
   resolveCircleCollisions,
   rollNightWeather,
@@ -425,3 +426,49 @@ test('medical tools follow IRL self-use vs teammate-only rules and heal bones, b
   applyIncomingMedicalAction(state, 'stitch_kit', 'Friend', 'rightArm');
   assert.equal(state.player.bodyParts.rightArm.torn, false);
 });
+
+test('red moon weather spawns extra monsters, boosts speed & 2x damage, and cleans up on clear', () => {
+  const state = createInitialSimulationState(0, null, []);
+  state.phase = 'playing';
+  const baseCount = state.enemies.length;
+
+  cycleWeather(state, 'red_moon');
+  assert.equal(state.weather, 'red_moon');
+  const redMoonSpawns = state.enemies.filter((e) => e.id.startsWith('redmoon-'));
+  assert.equal(redMoonSpawns.length, 3, 'Red Moon must spawn 3 additional crimson monsters');
+  assert.equal(state.enemies.length, baseCount + 3);
+
+  // Move player & watcher outside safe zone and test 2 HP windup hit under Red Moon
+  state.player.x = 28;
+  state.player.z = 28;
+  state.player.flashlightOn = false;
+  state.player.hp = 5;
+  state.player.hurtCooldown = 0;
+  const watcher = state.enemies.find((e) => e.kind === 'watcher')!;
+  watcher.x = state.player.x;
+  watcher.z = state.player.z + 1.5;
+  watcher.state = 'windup';
+  watcher.stateTimer = 0.01;
+  watcher.hasAttackToken = true;
+
+  stepSimulation(state, emptyInput(), 1 / 60);
+  assert.equal(state.player.hp, 3, 'Red Moon hits must deal 2 HP (2x lethality)');
+
+  // Clearing weather despawns dynamic Red Moon monsters
+  cycleWeather(state, 'clear');
+  assert.equal(state.enemies.filter((e) => e.id.startsWith('redmoon-')).length, 0);
+  assert.equal(state.enemies.length, baseCount);
+});
+
+test('interactive prompts show both PC and Mobile controls', () => {
+  const state = createInitialSimulationState(0, null, []);
+  state.phase = 'playing';
+  const node = state.resourceNodes[0];
+  state.player.x = node.x;
+  state.player.z = node.z + 1.2;
+
+  stepSimulation(state, emptyInput(), 1 / 60);
+  assert.ok(state.activePrompt?.includes('PC: [E]'), 'Prompt must state PC control');
+  assert.ok(state.activePrompt?.includes('Mobile: [USE]'), 'Prompt must state Mobile control');
+});
+

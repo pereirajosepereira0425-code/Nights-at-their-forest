@@ -13,6 +13,8 @@ interface GameHudProps {
   onToggleCreative: () => void;
   onOpenCrafting: () => void;
   onOpenBoneViewer: () => void;
+  onOpenSaves: () => void;
+  onInteract: () => void;
   onToggleBuildMode: () => void;
   onConfirmBuild: () => void;
   onHunt: () => void;
@@ -26,6 +28,8 @@ function formatClock(totalSeconds: number): string {
 
 function weatherBadge(weather: WeatherKind): { icon: string; label: string; color: string; border: string } {
   switch (weather) {
+    case 'red_moon':
+      return { icon: '🔴', label: 'RED MOON (2X DMG)', color: '#fca5a5', border: '#ef4444' };
     case 'thunderstorm':
       return { icon: '⛈️', label: 'STORM', color: '#fde047', border: '#eab308' };
     case 'snow':
@@ -64,6 +68,8 @@ export const GameHud: FC<GameHudProps> = ({
   onToggleCreative,
   onOpenCrafting,
   onOpenBoneViewer,
+  onOpenSaves,
+  onInteract,
   onToggleBuildMode,
   onConfirmBuild,
   onHunt,
@@ -113,6 +119,15 @@ export const GameHud: FC<GameHudProps> = ({
           }}
         />
       )}
+      {hud.weather === 'red_moon' && (
+        <div
+          className="fixed inset-0 pointer-events-none"
+          style={{
+            boxShadow: 'inset 0 0 140px rgba(220, 38, 38, 0.48)',
+            backgroundColor: 'rgba(127, 29, 29, 0.08)',
+          }}
+        />
+      )}
       {lowHp && (
         <div
           className="fixed inset-0 pointer-events-none"
@@ -134,7 +149,7 @@ export const GameHud: FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* Center Crosshair Dot + Proximity Prompt */}
+      {/* Center Crosshair Dot + Clickable/Tappable Dual PC & Mobile Proximity Prompt */}
       <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
         <div
           className="w-2 h-2 rounded-full border border-[#05070a]"
@@ -144,9 +159,18 @@ export const GameHud: FC<GameHudProps> = ({
           }}
         />
         {hud.activePrompt && (
-          <div className="mt-5 px-3 py-1 bg-[#090d14]/92 border border-[#f59e0b]/75 font-mono-hud text-xs text-[#fef3c7] tracking-wide whitespace-nowrap">
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="hud-interact-prompt"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onInteract();
+            }}
+            className="pointer-events-auto mt-5 px-3 py-1 bg-[#090d14]/94 hover:bg-[#1e293b] border border-[#f59e0b]/85 font-mono-hud text-[11px] sm:text-xs text-[#fef3c7] tracking-wide whitespace-nowrap max-w-[92vw] truncate cursor-pointer shadow-md"
+          >
             {hud.activePrompt}
-          </div>
+          </button>
         )}
       </div>
 
@@ -329,7 +353,7 @@ export const GameHud: FC<GameHudProps> = ({
               onOpenBoneViewer();
             }}
             className="pointer-events-auto flex items-center justify-between gap-1 pt-1 mt-0.5 border-t border-[#1e293b]/90 text-left cursor-pointer hover:bg-[#111827]/70 px-0.5"
-            title="Open Skeletal Bone Viewer & Medical Tools [K]"
+            title="Open Skeletal Bone Viewer & Medical Tools (PC: [K] | Mobile: [MEDS])"
           >
             <span
               className="font-mono-hud text-[9px] sm:text-[10px] font-bold"
@@ -349,7 +373,7 @@ export const GameHud: FC<GameHudProps> = ({
               className="font-mono-hud text-[8px] sm:text-[9px] font-bold"
               style={{ color: injuredCount > 0 ? '#fca5a5' : '#94a3b8' }}
             >
-              {injuredCount > 0 ? `🦴${injuredCount}!` : '🩻[K]'}
+              {injuredCount > 0 ? `🦴${injuredCount}!` : '🩻K|MED'}
             </span>
           </button>
 
@@ -422,6 +446,20 @@ export const GameHud: FC<GameHudProps> = ({
       {/* Top-Right Compact Square Utility Buttons + Mobile Weather/Day Readout */}
       <div className="fixed top-2.5 right-2.5 sm:top-4 sm:right-4 flex flex-col items-end gap-1.5 pointer-events-auto">
         <div className="grid grid-cols-4 sm:flex items-center gap-1 sm:gap-2">
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="open-saves-hud"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenSaves();
+            }}
+            aria-label="Open Save and Load Slots"
+            title="Save / Load Slots"
+            className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-[#090d14]/90 hover:bg-[#1e293b] border border-[#38bdf8]/70 text-[#bae6fd] font-mono-hud text-xs font-bold cursor-pointer"
+          >
+            💾
+          </button>
           <button
             type="button"
             tabIndex={-1}
@@ -582,7 +620,7 @@ export const GameHud: FC<GameHudProps> = ({
               }}
               className="px-2.5 py-1 bg-[#15803d] hover:bg-[#16a34a] disabled:opacity-40 text-[#f8fafc] font-mono-hud text-[11px] font-bold uppercase cursor-pointer"
             >
-              PLACE HERE
+              PLACE · PC: [E]/Click | Mobile: [PLACE]
             </button>
             <button
               type="button"
@@ -592,7 +630,7 @@ export const GameHud: FC<GameHudProps> = ({
               }}
               className="px-2 py-1 bg-[#1e293b] hover:bg-[#334155] text-[#cbd5e1] font-mono-hud text-[11px] uppercase cursor-pointer"
             >
-              CANCEL [B]
+              CANCEL · PC: [B] | Mobile: [TAP]
             </button>
           </div>
         )}
@@ -604,106 +642,108 @@ export const GameHud: FC<GameHudProps> = ({
         )}
       </div>
 
-      {/* Bottom-Left Hero Pages Counter, Clock & Desktop Crafting/Build/Hunt Actions */}
-      <div className="fixed bottom-3 left-3 sm:bottom-4 sm:left-4 flex items-end gap-2 sm:gap-3 tabular-nums">
-        <div className="bg-[#090d14]/90 border border-[#334155] px-3 py-1.5 sm:px-4 sm:py-2.5 flex items-center gap-2.5 sm:gap-3">
-          <svg viewBox="0 0 24 24" className="w-5 h-5 sm:w-7 sm:h-7 shrink-0">
-            <path
-              d="M5 3h10l4 4v14H5V3z"
-              fill="#e5dcc5"
-              stroke="#05070a"
-              strokeWidth="2"
-            />
-            <path d="M8 10h8M8 14h6" stroke="#991b1b" strokeWidth="2" />
-          </svg>
-          <div>
-            <div className="font-mono-hud text-[9px] sm:text-[10px] tracking-[0.2em] text-[#94a3b8] uppercase">
-              {hud.gateUnlocked ? 'GATE OPEN' : 'PAGES'}
+      {/* Bottom HUD Bar (Pages, Clock, Action Buttons + Non-Overlapping Right Hint) */}
+      <div className="fixed bottom-3 inset-x-3 sm:bottom-4 sm:inset-x-4 flex items-end justify-between gap-4 pointer-events-none tabular-nums">
+        <div className="flex flex-wrap items-end gap-2 sm:gap-3 min-w-0">
+          <div className="bg-[#090d14]/90 border border-[#334155] px-3 py-1.5 sm:px-4 sm:py-2.5 flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <svg viewBox="0 0 24 24" className="w-5 h-5 sm:w-7 sm:h-7 shrink-0">
+              <path
+                d="M5 3h10l4 4v14H5V3z"
+                fill="#e5dcc5"
+                stroke="#05070a"
+                strokeWidth="2"
+              />
+              <path d="M8 10h8M8 14h6" stroke="#991b1b" strokeWidth="2" />
+            </svg>
+            <div>
+              <div className="font-mono-hud text-[9px] sm:text-[10px] tracking-[0.2em] text-[#94a3b8] uppercase">
+                {hud.gateUnlocked ? 'GATE OPEN' : 'PAGES'}
+              </div>
+              <div className="font-mono-hud text-xl sm:text-3xl font-bold leading-none text-[#f8fafc] hud-text-stroke">
+                {hud.pagesCollected}
+                <span className="text-sm sm:text-lg text-[#94a3b8]">/{hud.totalPages}</span>
+              </div>
             </div>
-            <div className="font-mono-hud text-xl sm:text-3xl font-bold leading-none text-[#f8fafc] hud-text-stroke">
-              {hud.pagesCollected}
-              <span className="text-sm sm:text-lg text-[#94a3b8]">/{hud.totalPages}</span>
+            <div className="pl-2.5 sm:pl-3 border-l border-[#334155]">
+              <div className="font-mono-hud text-[9px] sm:text-[10px] tracking-[0.18em] text-[#94a3b8]">RUN</div>
+              <div className="font-mono-hud text-sm sm:text-lg font-bold text-[#cbd5e1]">
+                {formatClock(hud.elapsedSeconds)}
+              </div>
             </div>
           </div>
-          <div className="pl-2.5 sm:pl-3 border-l border-[#334155]">
-            <div className="font-mono-hud text-[9px] sm:text-[10px] tracking-[0.18em] text-[#94a3b8]">RUN</div>
-            <div className="font-mono-hud text-sm sm:text-lg font-bold text-[#cbd5e1]">
-              {formatClock(hud.elapsedSeconds)}
-            </div>
-          </div>
-        </div>
 
-        {/* Desktop Quick Crafting / Bone Viewer / Hunt / Build Buttons */}
-        {!mobileControlsEnabled && (
-          <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 pointer-events-auto">
-            <button
-              type="button"
-              data-testid="open-crafting-btn"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onOpenCrafting();
-              }}
-              className="px-2 py-1.5 sm:px-3 sm:py-2 bg-[#090d14]/92 hover:bg-[#1e293b] border border-[#f59e0b]/70 font-mono-hud text-[10px] sm:text-xs font-bold text-[#fde68a] tracking-wide cursor-pointer whitespace-nowrap"
-            >
-              🔨 CRAFT [C]
-            </button>
+          {/* Desktop Quick Crafting / Bone Viewer / Hunt / Build Buttons */}
+          {!mobileControlsEnabled && (
+            <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 pointer-events-auto">
+              <button
+                type="button"
+                data-testid="open-crafting-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onOpenCrafting();
+                }}
+                className="px-2 py-1.5 sm:px-3 sm:py-2 bg-[#090d14]/92 hover:bg-[#1e293b] border border-[#f59e0b]/70 font-mono-hud text-[10px] sm:text-xs font-bold text-[#fde68a] tracking-wide cursor-pointer whitespace-nowrap"
+              >
+                🔨 CRAFT · PC: [C] | Mobile: [CRAFT]
+              </button>
 
-            <button
-              type="button"
-              data-testid="open-bone-viewer-btn"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onOpenBoneViewer();
-              }}
-              className="px-2 py-1.5 sm:px-3 sm:py-2 bg-[#090d14]/92 hover:bg-[#1e293b] border border-[#ef4444]/65 font-mono-hud text-[10px] sm:text-xs font-bold text-[#fecaca] tracking-wide cursor-pointer whitespace-nowrap"
-            >
-              🩻 BONES [K]
-            </button>
+              <button
+                type="button"
+                data-testid="open-bone-viewer-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onOpenBoneViewer();
+                }}
+                className="px-2 py-1.5 sm:px-3 sm:py-2 bg-[#090d14]/92 hover:bg-[#1e293b] border border-[#ef4444]/65 font-mono-hud text-[10px] sm:text-xs font-bold text-[#fecaca] tracking-wide cursor-pointer whitespace-nowrap"
+              >
+                🩻 BONES · PC: [K] | Mobile: [MEDS]
+              </button>
 
-            <button
-              type="button"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onHunt();
-              }}
-              className="hidden sm:inline-flex px-3 py-2 bg-[#090d14]/92 hover:bg-[#1e293b] border border-[#f97316]/65 font-mono-hud text-xs font-bold text-[#fed7aa] tracking-wide cursor-pointer whitespace-nowrap"
-            >
-              🗡️ HUNT [H] · {hud.equippedWeaponName ?? 'FIST'}
-            </button>
-
-            {hud.selectedBuildRecipeId && (
               <button
                 type="button"
                 onClick={(e) => {
                   e.currentTarget.blur();
-                  onToggleBuildMode();
+                  onHunt();
                 }}
-                className="px-2 py-1.5 sm:px-3 sm:py-2 border font-mono-hud text-[10px] sm:text-xs font-bold tracking-wide cursor-pointer whitespace-nowrap"
-                style={{
-                  backgroundColor: hud.buildMode ? '#0284c7' : 'rgba(9, 13, 20, 0.92)',
-                  borderColor: hud.buildMode ? '#7dd3fc' : '#475569',
-                  color: '#f8fafc',
-                }}
+                className="hidden sm:inline-flex px-3 py-2 bg-[#090d14]/92 hover:bg-[#1e293b] border border-[#f97316]/65 font-mono-hud text-xs font-bold text-[#fed7aa] tracking-wide cursor-pointer whitespace-nowrap"
               >
-                🧱 BUILD [B]
+                🗡️ HUNT · PC: [H] | Mobile: [HUNT] · {hud.equippedWeaponName ?? 'FIST'}
               </button>
-            )}
-          </div>
-        )}
 
-        {hud.lastCollectedTitle && (
-          <div className="hidden sm:block px-3 py-1.5 bg-[#450a0a]/95 border border-[#f87171] font-mono-hud text-xs text-[#fecaca] tracking-wide">
-            {hud.lastCollectedTitle}
+              {hud.selectedBuildRecipeId && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onToggleBuildMode();
+                  }}
+                  className="px-2 py-1.5 sm:px-3 sm:py-2 border font-mono-hud text-[10px] sm:text-xs font-bold tracking-wide cursor-pointer whitespace-nowrap"
+                  style={{
+                    backgroundColor: hud.buildMode ? '#0284c7' : 'rgba(9, 13, 20, 0.92)',
+                    borderColor: hud.buildMode ? '#7dd3fc' : '#475569',
+                    color: '#f8fafc',
+                  }}
+                >
+                  🧱 BUILD · PC: [B]
+                </button>
+              )}
+            </div>
+          )}
+
+          {hud.lastCollectedTitle && (
+            <div className="hidden sm:block px-3 py-1.5 bg-[#450a0a]/95 border border-[#f87171] font-mono-hud text-xs text-[#fecaca] tracking-wide">
+              {hud.lastCollectedTitle}
+            </div>
+          )}
+        </div>
+
+        {/* Bottom-Right Subtle Key Hint (never overlaps left buttons) */}
+        {!mobileControlsEnabled && (
+          <div className="hidden 2xl:block shrink-0 font-mono-hud text-[11px] text-[#94a3b8] hud-text-stroke text-right whitespace-nowrap">
+            PC: [F] Torch · [V] {hud.firstPerson ? '1P' : '3P'} | Mobile: 🎮 Top-Right
           </div>
         )}
       </div>
-
-      {/* Bottom-Right Subtle Key Hint (desktop wide screens only) */}
-      {!mobileControlsEnabled && (
-        <div className="hidden lg:block fixed bottom-4 right-4 font-mono-hud text-[11px] text-[#94a3b8] hud-text-stroke">
-          [F] Torch · [E] Gather/Chrome · [C] Craft · [K] Bones · [V] {hud.firstPerson ? '1P' : '3P'}
-        </div>
-      )}
     </div>
   );
 };

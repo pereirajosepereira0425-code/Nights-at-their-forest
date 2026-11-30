@@ -106,20 +106,25 @@ export const MobileControls: FC<MobileControlsProps> = ({
       {/* Right Action Buttons Cluster (>=44px tap targets) */}
       <div className="pointer-events-auto fixed bottom-5 right-3 flex flex-col items-end gap-2 touch-none">
         <div className="flex items-center gap-2">
-          {hasInteractPrompt && (
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label="Interact or collect"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onInteract();
-              }}
-              className="w-12 h-12 rounded-full bg-[#b91c1c]/90 active:bg-[#dc2626] border-2 border-[#fca5a5] text-[#f8fafc] font-mono-hud text-[10px] font-bold tracking-wider"
-            >
-              TAKE
-            </button>
-          )}
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="mobile-use-btn"
+            aria-label="Use or interact"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onInteract();
+            }}
+            className="w-12 h-12 rounded-full border-2 font-mono-hud text-[10px] font-bold tracking-wider transition-opacity"
+            style={{
+              backgroundColor: hasInteractPrompt ? 'rgba(185, 28, 28, 0.94)' : 'rgba(9, 13, 20, 0.72)',
+              borderColor: hasInteractPrompt ? '#fca5a5' : '#475569',
+              color: hasInteractPrompt ? '#f8fafc' : '#94a3b8',
+              opacity: hasInteractPrompt ? 1 : 0.72,
+            }}
+          >
+            USE
+          </button>
 
           <button
             type="button"

@@ -468,7 +468,11 @@ export function craftItem(
   } else if (rec.placeableKind) {
     state.player.selectedBuildRecipeId = rec.id;
     state.player.buildMode = true;
-    setToast(state, `CRAFTED ${rec.name.toUpperCase()} — BUILD MODE ACTIVE [E / TAP]`);
+    setToast(state, `CRAFTED ${rec.name.toUpperCase()} — BUILD MODE ACTIVE (PC: [E]/Click | Mobile: [PLACE])`);
+  } else if (rec.id === 'rec_chrome_keyboard') {
+    setToast(state, '⌨️ CRAFTED KEYBOARD — CHROME TYPING UNLOCKED AT COMPUTER TERMINAL!');
+  } else if (rec.id === 'rec_chrome_mouse') {
+    setToast(state, '🖱️ CRAFTED MOUSE — CHROME CLICKING UNLOCKED AT COMPUTER TERMINAL!');
   } else {
     setToast(state, `CRAFTED: ${rec.name.toUpperCase()}`);
   }
@@ -536,7 +540,7 @@ export function useMedicalTool(
   const recipeId = `rec_med_${toolId}`;
   const owned = state.craftedCounts[recipeId] ?? 0;
   if (owned <= 0 && !state.creativeMode) {
-    const msg = `NEED ${toolId.replace('_', ' ').toUpperCase()} — CRAFT IT IN WORKBENCH [C]`;
+    const msg = `NEED ${toolId.replace('_', ' ').toUpperCase()} — CRAFT IN WORKBENCH (PC: [C] | Mobile: [CRAFT])`;
     setToast(state, msg);
     return { ok: false, message: msg, events: [] };
   }
@@ -1009,7 +1013,7 @@ export function placeStructure(
   }
 
   if (kind === 'computer') {
-    setToast(state, '💻 CHROME FIELD TERMINAL BUILT — PRESS [E] TO OPEN GOOGLE CHROME!');
+    setToast(state, '💻 CHROME TERMINAL BUILT — PC: [E] | Mobile: [USE] TO OPEN!');
   } else if (kind === 'fountain') {
     setToast(
       state,
@@ -1139,14 +1143,66 @@ export function attackOrHunt(state: SimulationState): SimEvent[] {
   return events;
 }
 
-export const WEATHER_SEQUENCE: WeatherKind[] = ['rain', 'thunderstorm', 'snow', 'summer', 'clear'];
+export const WEATHER_SEQUENCE: WeatherKind[] = ['rain', 'thunderstorm', 'snow', 'summer', 'red_moon', 'clear'];
+
+export function syncRedMoonEnemies(state: SimulationState, rng: () => number = Math.random): void {
+  if (state.weather !== 'red_moon') {
+    if (state.enemies.some((e) => e.id.startsWith('redmoon-'))) {
+      state.enemies = state.enemies.filter((e) => !e.id.startsWith('redmoon-'));
+    }
+    return;
+  }
+
+  const desiredSpecs: Array<{ id: string; kind: EnemyState['kind']; name: string; angle: number }> = [
+    { id: 'redmoon-watcher-1', kind: 'watcher', name: 'Crimson Guest_666', angle: 0.65 },
+    { id: 'redmoon-crawler-1', kind: 'crawler', name: 'Blood Moon Hound', angle: 2.75 },
+    { id: 'redmoon-wisp-1', kind: 'wisp', name: 'Scarlet Specter', angle: 4.85 },
+  ];
+
+  for (const spec of desiredSpecs) {
+    if (state.enemies.some((e) => e.id === spec.id)) continue;
+    const distFromPlayer = 26 + rng() * 10;
+    let sx = state.player.x + Math.cos(spec.angle) * distFromPlayer;
+    let sz = state.player.z + Math.sin(spec.angle) * distFromPlayer;
+    if (isPointNearCampfireSafeZone(state, sx, sz)) {
+      const len = Math.hypot(sx, sz) || 1;
+      sx = (sx / len) * (CAMPFIRE_SAFE_RADIUS + 14);
+      sz = (sz / len) * (CAMPFIRE_SAFE_RADIUS + 14);
+    }
+    state.enemies.push({
+      id: spec.id,
+      kind: spec.kind,
+      name: spec.name,
+      x: sx,
+      y: groundHeightAt(sx, sz) + (spec.kind === 'wisp' ? 1.1 : 0),
+      z: sz,
+      yaw: 0,
+      vx: 0,
+      vz: 0,
+      state: spec.kind === 'watcher' ? 'stalk' : 'patrol',
+      stateTimer: 0,
+      beamExposure: 0,
+      attackCooldown: 1.5,
+      patrolIndex: 0,
+      orbitAngle: spec.angle,
+      orbitDir: 1,
+      lungeDirX: 0,
+      lungeDirZ: 1,
+      hasAttackToken: false,
+      hitFlashTimer: 0,
+    });
+  }
+}
 
 export function cycleWeather(state: SimulationState, nextWeather?: WeatherKind): void {
   const idx = WEATHER_SEQUENCE.indexOf(state.weather);
   const next = nextWeather ?? WEATHER_SEQUENCE[(idx + 1) % WEATHER_SEQUENCE.length];
   state.weather = next;
-  state.weatherTimer = next === 'clear' ? 0 : 48;
-  if (next === 'thunderstorm') {
+  state.weatherTimer = next === 'clear' ? 0 : next === 'red_moon' ? 60 : 48;
+  syncRedMoonEnemies(state);
+  if (next === 'red_moon') {
+    setToast(state, '🔴 RED MOON RISING (1/150) — ENEMIES 2X LETHAL & EXTRA MONSTERS HUNTING!');
+  } else if (next === 'thunderstorm') {
     setToast(state, '⚡ RARE THUNDERSTORM (1/150 NIGHT EVENT) — SEEK SHELTER!');
   } else if (next === 'snow') {
     setToast(state, '❄️ RARE BLIZZARD (1/150 NIGHT EVENT) — STAY NEAR FIRE!');
@@ -1161,7 +1217,7 @@ export function cycleWeather(state: SimulationState, nextWeather?: WeatherKind):
 
 export function rollNightWeather(state: SimulationState, rng: () => number = Math.random): WeatherKind {
   if (rng() < NIGHT_WEATHER_CHANCE) {
-    const activeTypes: WeatherKind[] = ['rain', 'thunderstorm', 'snow', 'summer'];
+    const activeTypes: WeatherKind[] = ['rain', 'thunderstorm', 'snow', 'summer', 'red_moon'];
     const picked = activeTypes[Math.floor(rng() * activeTypes.length) % activeTypes.length];
     cycleWeather(state, picked);
     return picked;
@@ -1241,8 +1297,12 @@ export function stepSimulation(
   const prevPhase = state.timePhase;
   state.timePhase = getTimePhase(state.timeOfDay);
   if (prevPhase !== 'night' && state.timePhase === 'night') {
-    rollNightWeather(state, rng);
+    const rolled = rollNightWeather(state, rng);
+    if (rolled === 'red_moon') {
+      events.push({ type: 'red_moon_rise', x: state.player.x, y: state.player.y + 6, z: state.player.z });
+    }
   }
+  syncRedMoonEnemies(state, rng);
 
   // Weather Duration & Lightning
   if (state.lightningFlash > 0) {
@@ -1660,8 +1720,8 @@ export function stepSimulation(
   if (p.buildMode && p.selectedBuildRecipeId) {
     const rec = RECIPES_BY_ID.get(p.selectedBuildRecipeId);
     state.activePrompt = rec
-      ? `Press [E] Place ${rec.name}${rec.placeableKind === 'fountain' ? (state.buildPreviewNearRiver ? ' (River Linked)' : ' (Move closer to River)') : ''}`
-      : 'Press [E] Place Structure';
+      ? `PC: [E]/Click | Mobile: [PLACE] · ${rec.name}${rec.placeableKind === 'fountain' ? (state.buildPreviewNearRiver ? ' (River Linked)' : ' (Move closer to River)') : ''}`
+      : 'PC: [E]/Click | Mobile: [PLACE] · Place Structure';
     if (input.interactJustPressed) {
       events.push(...placeStructure(state).events);
       interactConsumed = true;
@@ -1675,7 +1735,7 @@ export function stepSimulation(
       if (dist > 3.2) continue;
 
       if (st.kind === 'computer') {
-        state.activePrompt = `Press [E] Open ${st.name} (Google Chrome)`;
+        state.activePrompt = `PC: [E] | Mobile: [USE] · Open ${st.name} (Google Chrome)`;
         if (input.interactJustPressed) {
           state.activeComputerId = st.id;
           events.push({ type: 'open_computer', x: st.x, y: st.y + 1, z: st.z, label: st.id });
@@ -1685,7 +1745,7 @@ export function stepSimulation(
       }
 
       if (st.kind === 'chest') {
-        state.activePrompt = `Press [E] Open ${st.name}`;
+        state.activePrompt = `PC: [E] | Mobile: [USE] · Open ${st.name}`;
         if (input.interactJustPressed) {
           state.activeChestId = st.id;
           interactConsumed = true;
@@ -1701,7 +1761,7 @@ export function stepSimulation(
             (id) => (state.craftedCounts[id] ?? 0) > 0 && RECIPES_BY_ID.get(id)?.isPurifier,
           );
           if (purifierRecipeId) {
-            state.activePrompt = `Press [E] Attach Water Purifier to ${st.name}`;
+            state.activePrompt = `PC: [E] | Mobile: [USE] · Attach Purifier to ${st.name}`;
             if (input.interactJustPressed) {
               if (!state.creativeMode) state.craftedCounts[purifierRecipeId]--;
               st.purified = true;
@@ -1710,7 +1770,7 @@ export function stepSimulation(
               interactConsumed = true;
             }
           } else {
-            state.activePrompt = `Press [E] Drink Unpurified River Water (DANGEROUS — NO PURIFIER!)`;
+            state.activePrompt = `PC: [E] | Mobile: [USE] · Drink Unpurified Water (NO PURIFIER!)`;
             if (input.interactJustPressed) {
               p.thirst = Math.min(100, p.thirst + 18);
               p.sanity = Math.max(0, p.sanity - 10);
@@ -1721,7 +1781,7 @@ export function stepSimulation(
             }
           }
         } else {
-          state.activePrompt = `Press [E] Drink Purified Fountain Water`;
+          state.activePrompt = `PC: [E] | Mobile: [USE] · Drink Purified Fountain Water`;
           if (input.interactJustPressed) {
             p.thirst = Math.min(100, p.thirst + 68);
             p.energy = Math.min(100, p.energy + 18);
@@ -1739,7 +1799,7 @@ export function stepSimulation(
   // Stone Well & Campfire Prompts
   if (!interactConsumed && !state.activePrompt) {
     if (Math.hypot(p.x + 32, p.z - 24) < 3.8 && p.thirst < 96) {
-      state.activePrompt = 'Press [E] Drink Fresh Well Water';
+      state.activePrompt = 'PC: [E] | Mobile: [USE] · Drink Fresh Well Water';
       if (input.interactJustPressed) {
         p.thirst = Math.min(100, p.thirst + 55);
         p.energy = Math.min(100, p.energy + 12);
@@ -1747,7 +1807,7 @@ export function stepSimulation(
         interactConsumed = true;
       }
     } else if (distToRiver(p.x, p.z) < 4.0) {
-      state.activePrompt = 'Press [E] Drink Raw River Water (UNPURIFIED — RISK DAMAGE!)';
+      state.activePrompt = 'PC: [E] | Mobile: [USE] · Drink Raw River Water (RISK DAMAGE!)';
       if (input.interactJustPressed) {
         p.thirst = Math.min(100, p.thirst + 16);
         applyPlayerDamage(state, 1, p.x, p.z, events);
@@ -1756,7 +1816,7 @@ export function stepSimulation(
         interactConsumed = true;
       }
     } else if (nearCampfireOrTorch && (p.energy < 92 || p.sanity < 92)) {
-      state.activePrompt = 'Press [E] Rest by Warm Light';
+      state.activePrompt = 'PC: [E] | Mobile: [USE] · Rest by Warm Light';
       if (input.interactJustPressed) {
         p.energy = Math.min(100, p.energy + 18);
         p.sanity = Math.min(100, p.sanity + 15);
@@ -1776,7 +1836,7 @@ export function stepSimulation(
     }
     const dist = Math.hypot(node.x - p.x, node.z - p.z);
     if (!state.activePrompt && dist < 2.8) {
-      state.activePrompt = `Press [E] Gather ${node.name} (${node.remaining}/${node.maxRemaining})`;
+      state.activePrompt = `PC: [E] | Mobile: [USE] · Gather ${node.name} (${node.remaining}/${node.maxRemaining})`;
     }
     if (!interactConsumed && dist < 2.8 && input.interactJustPressed) {
       node.remaining--;
@@ -1808,7 +1868,7 @@ export function stepSimulation(
     if (page.collected) continue;
     const dist = Math.hypot(page.x - p.x, page.z - p.z);
     if (dist < 2.8 && !state.activePrompt) {
-      state.activePrompt = `Press [E] or Walk Closer · ${page.title}`;
+      state.activePrompt = `PC: [E] | Mobile: [USE] (or Walk) · ${page.title}`;
     }
     if (dist < 1.8 || (!interactConsumed && dist < 3.1 && input.interactJustPressed)) {
       page.collected = true;
@@ -2026,7 +2086,8 @@ export function applyPlayerDamage(
     targetPartOverride ??
     partOrder[Math.floor((state.damageTaken * 3 + Math.abs(srcX) + Math.abs(srcZ)) % partOrder.length) % partOrder.length];
   const bp = p.bodyParts[partId];
-  bp.hp = Math.max(0, bp.hp - 36);
+  const partDamage = Math.min(82, Math.round(36 * Math.max(1, amount * 0.85)));
+  bp.hp = Math.max(0, bp.hp - partDamage);
   bp.bleeding = true;
   if (bp.hp <= 58 && partId !== 'head' && partId !== 'torso') {
     bp.broken = true;
@@ -2034,9 +2095,9 @@ export function applyPlayerDamage(
   if (bp.hp <= 15 && !bp.prosthetic && (partId === 'leftLeg' || partId === 'rightLeg' || partId === 'leftArm' || partId === 'rightArm')) {
     bp.torn = true;
     bp.bleeding = true;
-    setToast(state, `🩸 ${bp.label.toUpperCase()} TORN! CHECK BONE VIEWER [K]!`);
+    setToast(state, `🩸 ${bp.label.toUpperCase()} TORN! CHECK BONES (PC: [K] | Mobile: [MEDS])`);
   } else if (bp.broken) {
-    setToast(state, `🦴 ${bp.label.toUpperCase()} FRACTURED & BLEEDING! USE SPLINT + BANDAGE [K]`);
+    setToast(state, `🦴 ${bp.label.toUpperCase()} FRACTURED & BLEEDING! USE SPLINT+BANDAGE (PC: [K] | Mobile: [MEDS])`);
   }
 
   const dx = p.x - srcX;
@@ -2075,9 +2136,13 @@ function countActiveAttackTokens(state: SimulationState): number {
 
 function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): void {
   const p = state.player;
-  const nightBoost = state.timePhase === 'night' ? 1.18 : state.timePhase === 'day' ? 0.78 : 1.0;
-  const difficulty = (1 + state.pagesCollected * 0.1 + Math.min(0.35, state.elapsedTime / 300)) * nightBoost;
-  const openingGrace = state.elapsedTime < 25;
+  const isRedMoon = state.weather === 'red_moon';
+  const redMoonDmg = isRedMoon ? 2 : 1;
+  const maxTokens = isRedMoon ? 2 : MAX_ATTACK_TOKENS;
+  const redMoonSpeedMult = isRedMoon ? 1.28 : 1.0;
+  const nightBoost = state.timePhase === 'night' || isRedMoon ? 1.18 : state.timePhase === 'day' ? 0.78 : 1.0;
+  const difficulty = (1 + state.pagesCollected * 0.1 + Math.min(0.35, state.elapsedTime / 300)) * nightBoost * redMoonSpeedMult;
+  const openingGrace = state.elapsedTime < 25 && !isRedMoon;
 
   for (const e of state.enemies) {
     if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
@@ -2116,14 +2181,14 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
       if (lit) {
         if (e.state !== 'frozen') {
           e.state = 'frozen';
-          e.stateTimer = 1.05;
+          e.stateTimer = isRedMoon ? 0.72 : 1.05;
           e.hitFlashTimer = 0.08;
           e.hasAttackToken = false;
           events.push({ type: 'enemy_freeze', x: e.x, y: e.y + 1.5, z: e.z });
         }
         e.beamExposure += dt;
         e.yaw = Math.atan2(-dirX, -dirZ);
-        if (e.beamExposure >= 2.0) {
+        if (e.beamExposure >= (isRedMoon ? 1.5 : 2.0)) {
           e.beamExposure = 0;
           const flankAngle = p.yaw + Math.PI * (0.75 + (state.elapsedTime % 0.6));
           const tx = p.x - Math.sin(flankAngle) * 26;
@@ -2144,12 +2209,12 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
           e.yaw = Math.atan2(-dirX, -dirZ);
           if (e.stateTimer <= 0) {
             e.hasAttackToken = false;
-            if (dist < 2.25) {
-              applyPlayerDamage(state, 1, e.x, e.z, events);
+            if (dist < (isRedMoon ? 2.6 : 2.25)) {
+              applyPlayerDamage(state, redMoonDmg, e.x, e.z, events);
             }
             e.state = 'recover';
-            e.stateTimer = 1.6;
-            e.attackCooldown = 4.0;
+            e.stateTimer = isRedMoon ? 1.05 : 1.6;
+            e.attackCooldown = isRedMoon ? 2.2 : 4.0;
           }
         } else if (e.state === 'recover') {
           e.stateTimer -= dt;
@@ -2174,10 +2239,10 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
               e.y = groundHeightAt(e.x, e.z);
             } else if (
               e.attackCooldown <= 0 &&
-              countActiveAttackTokens(state) < MAX_ATTACK_TOKENS
+              countActiveAttackTokens(state) < maxTokens
             ) {
               e.state = 'windup';
-              e.stateTimer = 0.55;
+              e.stateTimer = isRedMoon ? 0.42 : 0.55;
               e.hasAttackToken = true;
               events.push({ type: 'enemy_telegraph', x: e.x, y: e.y + 1.5, z: e.z });
             }
@@ -2196,7 +2261,7 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
         if (wdist < 2.2) {
           e.patrolIndex = (e.patrolIndex + 1) % CRAWLER_PATROL_POINTS.length;
         } else {
-          const patrolSpeed = 2.9 * Math.min(1.25, difficulty);
+          const patrolSpeed = 2.9 * Math.min(isRedMoon ? 1.55 : 1.25, difficulty);
           e.x += (wdx / wdist) * patrolSpeed * dt;
           e.z += (wdz / wdist) * patrolSpeed * dt;
           e.y = groundHeightAt(e.x, e.z);
@@ -2205,14 +2270,14 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
 
         const aggroRange = openingGrace || isPointNearCampfireSafeZone(state, p.x, p.z)
           ? 0
-          : 15.5 + state.pagesCollected * 1.1 + (state.timePhase === 'night' ? 3.5 : 0);
+          : 15.5 + state.pagesCollected * 1.1 + (state.timePhase === 'night' ? 3.5 : 0) + (isRedMoon ? 7.5 : 0);
         if (
           dist < aggroRange &&
           e.attackCooldown <= 0 &&
-          countActiveAttackTokens(state) < MAX_ATTACK_TOKENS
+          countActiveAttackTokens(state) < maxTokens
         ) {
           e.state = 'windup';
-          e.stateTimer = 0.68;
+          e.stateTimer = isRedMoon ? 0.5 : 0.68;
           e.lungeDirX = dirX;
           e.lungeDirZ = dirZ;
           e.hasAttackToken = true;
@@ -2231,7 +2296,7 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
         }
       } else if (e.state === 'lunge') {
         e.stateTimer -= dt;
-        const lungeSpeed = 10.6 * Math.min(1.25, difficulty);
+        const lungeSpeed = 10.6 * Math.min(isRedMoon ? 1.5 : 1.25, difficulty);
         const res = resolveCircleCollisions(
           e.x + e.lungeDirX * lungeSpeed * dt,
           e.z + e.lungeDirZ * lungeSpeed * dt,
@@ -2243,16 +2308,16 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
         e.y = groundHeightAt(e.x, e.z);
 
         if (Math.hypot(p.x - e.x, p.z - e.z) < 1.55) {
-          applyPlayerDamage(state, 1, e.x, e.z, events);
+          applyPlayerDamage(state, redMoonDmg, e.x, e.z, events);
           e.state = 'recover';
-          e.stateTimer = 1.6;
+          e.stateTimer = isRedMoon ? 1.15 : 1.6;
           e.hasAttackToken = false;
-          e.attackCooldown = 4.2;
+          e.attackCooldown = isRedMoon ? 2.2 : 4.2;
         } else if (e.stateTimer <= 0) {
           e.state = 'recover';
-          e.stateTimer = 1.25;
+          e.stateTimer = isRedMoon ? 0.9 : 1.25;
           e.hasAttackToken = false;
-          e.attackCooldown = 3.6;
+          e.attackCooldown = isRedMoon ? 2.0 : 3.6;
         }
       } else if (e.state === 'recover') {
         e.stateTimer -= dt;
@@ -2272,26 +2337,28 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
         continue;
       }
 
-      e.orbitAngle += e.orbitDir * 0.65 * Math.min(1.3, difficulty) * dt;
-      const desiredRadius = 12.5;
+      e.orbitAngle += e.orbitDir * 0.65 * Math.min(isRedMoon ? 1.65 : 1.3, difficulty) * dt;
+      const desiredRadius = isRedMoon ? 10.5 : 12.5;
       const targetX = p.x + Math.cos(e.orbitAngle) * desiredRadius;
       const targetZ = p.z + Math.sin(e.orbitAngle) * desiredRadius;
       const toTargetX = targetX - e.x;
       const toTargetZ = targetZ - e.z;
       const toTargetDist = Math.hypot(toTargetX, toTargetZ) || 1;
-      const moveSpeed = Math.min(6.2, toTargetDist * 2.0);
+      const moveSpeed = Math.min(isRedMoon ? 7.8 : 6.2, toTargetDist * 2.0);
 
       e.x += (toTargetX / toTargetDist) * moveSpeed * dt;
       e.z += (toTargetZ / toTargetDist) * moveSpeed * dt;
       e.y = groundHeightAt(e.x, e.z) + 1.2 + Math.sin(state.elapsedTime * 3.1) * 0.28;
       e.yaw = Math.atan2(-dirX, -dirZ);
 
-      if (e.attackCooldown <= 0 && dist < 18) {
-        if (countActiveAttackTokens(state) < MAX_ATTACK_TOKENS) {
+      if (e.attackCooldown <= 0 && dist < (isRedMoon ? 24 : 18)) {
+        if (countActiveAttackTokens(state) < maxTokens) {
           e.state = 'windup';
-          e.stateTimer = 0.55;
+          e.stateTimer = isRedMoon ? 0.45 : 0.55;
           e.hasAttackToken = true;
-          e.attackCooldown = Math.max(3.8, 6.2 - state.pagesCollected * 0.25);
+          e.attackCooldown = isRedMoon
+            ? Math.max(2.4, 3.8 - state.pagesCollected * 0.2)
+            : Math.max(3.8, 6.2 - state.pagesCollected * 0.25);
           events.push({ type: 'enemy_telegraph', x: e.x, y: e.y, z: e.z });
         }
       }
@@ -2306,9 +2373,9 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
             id: `ring-${state.elapsedTime.toFixed(2)}`,
             x: p.x,
             z: p.z,
-            radius: 2.35,
-            timer: 0.92,
-            duration: 0.92,
+            radius: isRedMoon ? 2.65 : 2.35,
+            timer: isRedMoon ? 0.8 : 0.92,
+            duration: isRedMoon ? 0.8 : 0.92,
             exploded: false,
           });
         }
@@ -2319,6 +2386,7 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
 
 function updateHazardRings(state: SimulationState, dt: number, events: SimEvent[]): void {
   const p = state.player;
+  const dmg = state.weather === 'red_moon' ? 2 : 1;
   for (let i = state.hazardRings.length - 1; i >= 0; i--) {
     const ring = state.hazardRings[i];
     ring.timer -= dt;
@@ -2326,7 +2394,7 @@ function updateHazardRings(state: SimulationState, dt: number, events: SimEvent[
       ring.exploded = true;
       const d = Math.hypot(p.x - ring.x, p.z - ring.z);
       if (d <= ring.radius) {
-        applyPlayerDamage(state, 1, ring.x, ring.z, events);
+        applyPlayerDamage(state, dmg, ring.x, ring.z, events);
       }
       state.hazardRings.splice(i, 1);
     }

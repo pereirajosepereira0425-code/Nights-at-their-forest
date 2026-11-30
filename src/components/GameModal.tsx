@@ -10,6 +10,8 @@ interface GameModalProps {
   onToggleCreative: () => void;
   onJoinRoom: (roomCode: string, playerName?: string) => void;
   onOpenDownload: () => void;
+  onOpenSaves: () => void;
+  saveCount: number;
 }
 
 export const GameModal: FC<GameModalProps> = ({
@@ -21,6 +23,8 @@ export const GameModal: FC<GameModalProps> = ({
   onToggleCreative,
   onJoinRoom,
   onOpenDownload,
+  onOpenSaves,
+  saveCount,
 }) => {
   const [roomInput, setRoomInput] = useState(hud.roomCode);
 
@@ -114,7 +118,7 @@ export const GameModal: FC<GameModalProps> = ({
               }}
               className="w-full py-3 bg-[#15803d] hover:bg-[#16a34a] text-[#f8fafc] font-bold tracking-wider uppercase border border-[#86efac]/30 cursor-pointer"
             >
-              RESUME
+              RESUME · PC: [ESC / P] | Mobile: [TAP]
             </button>
           ) : (
             <button
@@ -129,6 +133,18 @@ export const GameModal: FC<GameModalProps> = ({
               {isVictory ? 'PLAY AGAIN' : 'TRY AGAIN'}
             </button>
           )}
+
+          <button
+            type="button"
+            data-testid="open-saves-modal-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenSaves();
+            }}
+            className="w-full py-2.5 bg-[#0284c7] hover:bg-[#0ea5e9] text-[#f8fafc] font-mono-hud text-xs font-bold tracking-wider uppercase border border-[#7dd3fc]/40 cursor-pointer"
+          >
+            💾 SAVE / LOAD SLOTS ({saveCount})
+          </button>
 
           <button
             type="button"

@@ -235,10 +235,27 @@ test('hunting bunny with crafted spear awards drops and increments bunniesKilled
   assert.equal(state.bunniesKilled, 1);
 });
 
-test('catalog includes craftable Google Chrome Computer and all 9 Medical Tools', () => {
+test('catalog includes craftable Google Chrome Computer, Keyboard, Mouse, and all 9 Medical Tools', () => {
   const pc = RECIPES_BY_ID.get('rec_starter_chrome_computer');
   assert.ok(pc, 'Chrome Field Terminal recipe must exist');
   assert.equal(pc.placeableKind, 'computer');
+
+  const keyboard = RECIPES_BY_ID.get('rec_chrome_keyboard');
+  const mouse = RECIPES_BY_ID.get('rec_chrome_mouse');
+  assert.ok(keyboard, 'Tactile Field Keyboard recipe must exist');
+  assert.ok(mouse, 'Optical Field Mouse recipe must exist');
+
+  const state = createInitialSimulationState(0, null, []);
+  state.phase = 'playing';
+  for (const rec of [keyboard, mouse]) {
+    for (const ing of rec.ingredients) {
+      state.inventory[ing.materialId] = (state.inventory[ing.materialId] ?? 0) + ing.count;
+    }
+    const res = craftItem(state, rec.id);
+    assert.equal(res.ok, true, `Must be able to craft ${rec.id}`);
+  }
+  assert.equal(state.craftedCounts['rec_chrome_keyboard'], 1);
+  assert.equal(state.craftedCounts['rec_chrome_mouse'], 1);
 
   const medToolIds = [
     'bandage',

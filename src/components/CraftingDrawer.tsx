@@ -115,7 +115,7 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
             onClick={onClose}
             className="px-3 py-1 bg-[#1e293b] hover:bg-[#334155] border border-[#475569] font-mono-hud text-xs font-bold text-[#f8fafc] cursor-pointer"
           >
-            CLOSE [C / ESC]
+            CLOSE · PC: [C / ESC] | Mobile: [TAP]
           </button>
         </div>
 
