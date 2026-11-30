@@ -22,6 +22,10 @@ export interface PoolBiddRig {
   flashlightBulbMat: THREE.MeshStandardMaterial;
   beamConeMat: THREE.MeshBasicMaterial;
   auraMeshes: THREE.Mesh[];
+  leftProsthetic: THREE.Group;
+  rightProsthetic: THREE.Group;
+  leftNaturalShinMeshes: THREE.Object3D[];
+  rightNaturalShinMeshes: THREE.Object3D[];
   isRealAvatar: boolean;
 }
 
@@ -246,6 +250,31 @@ export async function loadPoolBiddAvatar(
   const rightLegPivot = new THREE.Group();
   const rightKneePivot = new THREE.Group();
   const auraMeshes: THREE.Mesh[] = [];
+  const leftNaturalShinMeshes: THREE.Object3D[] = [];
+  const rightNaturalShinMeshes: THREE.Object3D[] = [];
+
+  const prostheticMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    metalness: 0.85,
+    roughness: 0.25,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.35,
+  });
+  const makeProsthetic = () => {
+    const g = new THREE.Group();
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.04, 0.36, 8), prostheticMat);
+    rod.position.y = -0.18;
+    const joint = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), prostheticMat);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.06, 0.22), prostheticMat);
+    blade.position.set(0, -0.35, -0.04);
+    g.add(rod, joint, blade);
+    g.visible = false;
+    return g;
+  };
+  const leftProsthetic = makeProsthetic();
+  const rightProsthetic = makeProsthetic();
+  leftKneePivot.add(leftProsthetic);
+  rightKneePivot.add(rightProsthetic);
 
   root.add(bodyPivot);
 
@@ -369,12 +398,14 @@ export async function loadPoolBiddAvatar(
       } else if (LEFT_SHIN_GROUPS.has(groupName)) {
         reanchorGeometryToWorldPivot(mesh.geometry, leftKneeWorld);
         leftKneePivot.add(mesh);
+        leftNaturalShinMeshes.push(mesh);
       } else if (RIGHT_THIGH_GROUPS.has(groupName)) {
         reanchorGeometryToWorldPivot(mesh.geometry, rightHipWorld);
         rightLegPivot.add(mesh);
       } else if (RIGHT_SHIN_GROUPS.has(groupName)) {
         reanchorGeometryToWorldPivot(mesh.geometry, rightKneeWorld);
         rightKneePivot.add(mesh);
+        rightNaturalShinMeshes.push(mesh);
       } else {
         reanchorGeometryToWorldPivot(mesh.geometry, torsoWorld);
         torsoGroup.add(mesh);
@@ -402,6 +433,10 @@ export async function loadPoolBiddAvatar(
       flashlightBulbMat: bulbMat,
       beamConeMat,
       auraMeshes,
+      leftProsthetic,
+      rightProsthetic,
+      leftNaturalShinMeshes,
+      rightNaturalShinMeshes,
       isRealAvatar: true,
     };
   } catch (err) {
@@ -426,6 +461,10 @@ export async function loadPoolBiddAvatar(
       flashlightBulbMat: bulbMat,
       beamConeMat,
       auraMeshes,
+      leftProsthetic,
+      rightProsthetic,
+      leftNaturalShinMeshes,
+      rightNaturalShinMeshes,
       isRealAvatar: false,
     };
   }
@@ -446,6 +485,10 @@ export interface AvatarAnimState {
   energy: number;
   sanity: number;
   passedOut: boolean;
+  leftLegTorn?: boolean;
+  leftLegProsthetic?: boolean;
+  rightLegTorn?: boolean;
+  rightLegProsthetic?: boolean;
 }
 
 export function animatePoolBiddRig(
@@ -453,6 +496,12 @@ export function animatePoolBiddRig(
   s: AvatarAnimState,
   dt: number,
 ): void {
+  const showLeftNat = !s.leftLegTorn && !s.leftLegProsthetic;
+  const showRightNat = !s.rightLegTorn && !s.rightLegProsthetic;
+  for (const m of rig.leftNaturalShinMeshes) m.visible = showLeftNat;
+  for (const m of rig.rightNaturalShinMeshes) m.visible = showRightNat;
+  rig.leftProsthetic.visible = Boolean(s.leftLegProsthetic);
+  rig.rightProsthetic.visible = Boolean(s.rightLegProsthetic);
   const damp = 1 - Math.exp(-14 * dt);
   const slowDamp = 1 - Math.exp(-7 * dt);
 
@@ -629,4 +678,39 @@ export function animatePoolBiddRig(
       mat.emissiveIntensity = s.passedOut ? 0.25 : 0.75 + Math.sin(s.elapsed * 3.2) * 0.25;
     }
   }
+}
+
+export function createRemoteTeammateMesh(name: string): THREE.Group {
+  const g = new THREE.Group();
+  const coatMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.65 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55 });
+  const pantsMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.6 });
+
+  const bodyPivot = new THREE.Group();
+  bodyPivot.name = 'remote-body';
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.34), coatMat);
+  torso.position.y = 1.05;
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), skinMat);
+  head.position.y = 1.66;
+  const hair = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.48), hairMat);
+  hair.position.set(0, 1.84, 0.04);
+  const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.68, 0.26), pantsMat);
+  leftLeg.name = 'remote-left-leg';
+  leftLeg.position.set(-0.16, 0.34, 0);
+  const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.68, 0.26), pantsMat);
+  rightLeg.name = 'remote-right-leg';
+  rightLeg.position.set(0.16, 0.34, 0);
+
+  const badge = new THREE.Mesh(
+    new THREE.SphereGeometry(0.12, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0x34d399 }),
+  );
+  badge.name = 'remote-status-orb';
+  badge.position.set(0, 2.22, 0);
+
+  bodyPivot.add(torso, head, hair, leftLeg, rightLeg);
+  g.add(bodyPivot, badge);
+  g.userData.name = name;
+  return g;
 }

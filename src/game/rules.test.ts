@@ -1,9 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { MATERIALS_CATALOG } from './catalogMaterials';
 import {
+  applyIncomingMedicalAction,
+  applyPlayerDamage,
   createInitialSimulationState,
   isPointInFlashlightBeam,
+  resolveCircleCollisions,
+  rollNightWeather,
   stepSimulation,
+  syncInfiniteChunksInState,
+  toggleCreativeMode,
+  useMedicalTool,
 } from './rules';
 import {
   EXTRACTION_GATE,
@@ -90,10 +98,30 @@ test('analog mobile thumbstick moveX and moveY steer player relative to camera y
   assert.ok(state.player.z < startZ - 0.6, 'Positive moveY should move forward along -Z');
 });
 
-test('watcher freezes inside flashlight cone and stalks outside beam', () => {
+test('initial state starts clear and calm with distant enemies outside spawn safe zone', () => {
+  const state = createInitialSimulationState(0, null, []);
+  assert.equal(state.weather, 'clear');
+  for (const e of state.enemies) {
+    const dist = Math.hypot(e.x - state.player.x, e.z - state.player.z);
+    assert.ok(dist > 45, `Enemy ${e.id} should start far from spawn (got ${dist.toFixed(1)}m)`);
+  }
+
+  // Rolling night weather at 1/150 probability: 0.5 -> clear, 0.001 -> weather
+  const stayClear = rollNightWeather(state, () => 0.5);
+  assert.equal(stayClear, 'clear');
+  assert.equal(state.weather, 'clear');
+
+  const triggerWeather = rollNightWeather(state, () => 0.001);
+  assert.notEqual(triggerWeather, 'clear');
+  assert.equal(state.weather, triggerWeather);
+});
+
+test('watcher freezes inside flashlight cone and stalks outside beam outside safe zone', () => {
   const state = createInitialSimulationState(0, null, []);
   state.phase = 'playing';
-  state.elapsedTime = 15; // past opening grace
+  state.elapsedTime = 28; // past 25s opening grace
+  state.player.x = 26;
+  state.player.z = 26; // outside 14m campfire safe zone
   const watcher = state.enemies.find((e) => e.kind === 'watcher')!;
   watcher.x = state.player.x;
   watcher.z = state.player.z - 10; // directly in front of player (yaw=0 -> -Z)
@@ -124,19 +152,22 @@ test('watcher freezes inside flashlight cone and stalks outside beam', () => {
   assert.ok(watcher.z > state.player.z - 10, 'Watcher should advance toward player in the dark');
 });
 
-test('crawler enters windup telegraph before lunging', () => {
+test('crawler enters windup telegraph before lunging outside safe zone', () => {
   const state = createInitialSimulationState(0, null, []);
   state.phase = 'playing';
-  state.elapsedTime = 15;
+  state.elapsedTime = 28;
+  state.player.x = 28;
+  state.player.z = -20; // outside 14m campfire safe zone
   const crawler = state.enemies.find((e) => e.kind === 'crawler')!;
   crawler.x = state.player.x + 10;
   crawler.z = state.player.z;
+  crawler.attackCooldown = 0;
 
   const events = stepSimulation(state, emptyInput(), 1 / 60);
   assert.equal(crawler.state, 'windup');
   assert.ok(events.some((e) => e.type === 'enemy_telegraph'));
 
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 45; i++) {
     stepSimulation(state, emptyInput(), 1 / 60);
   }
   assert.equal(crawler.state, 'lunge');
@@ -225,4 +256,172 @@ test('hunger, thirst, sanity, and energy drain in darkness and trigger pass-out 
   const starveEvents = stepSimulation(state, emptyInput(), 1 / 60);
   assert.ok(starveEvents.some((e) => e.type === 'player_passout'));
   assert.equal(state.passoutCount, 2);
+});
+
+test('infinite wilderness allows walking past main sector and dynamically streams/unloads outer chunks', () => {
+  const state = createInitialSimulationState(0, null, []);
+  state.phase = 'playing';
+
+  // Ensure no circular hard-clamp at 72m
+  const resolved = resolveCircleCollisions(145, -132, 0.55, state.colliders);
+  assert.equal(resolved.x, 145);
+  assert.equal(resolved.z, -132);
+
+  state.player.x = 120;
+  state.player.z = 120;
+  const loaded = syncInfiniteChunksInState(state);
+  assert.ok(loaded.loadedKeys.length > 0, 'Outer chunks should stream near x=120,z=120');
+  const farKeys = [...state.activeChunkKeys];
+
+  // Move far away to a distant quadrant -> previous chunks unload and new ones load
+  state.player.x = 320;
+  state.player.z = 320;
+  const shifted = syncInfiniteChunksInState(state);
+  assert.ok(shifted.unloadedKeys.some((k) => farKeys.includes(k)), 'Old distant chunks should unload');
+  assert.ok(shifted.loadedKeys.length > 0, 'New chunks around player should load');
+});
+
+test('creative mode grants invincibility and unlocks all 300 materials and 500 craftables', () => {
+  const state = createInitialSimulationState(0, null, []);
+  state.phase = 'playing';
+  toggleCreativeMode(state, true);
+
+  assert.equal(state.creativeMode, true);
+  assert.equal(state.inventory[MATERIALS_CATALOG[0].id], 999);
+  assert.equal(state.craftedCounts['rec_starter_chrome_computer'], 99);
+  assert.equal(state.craftedCounts['rec_med_defibrillator'], 99);
+
+  const hpBefore = state.player.hp;
+  applyPlayerDamage(state, 3, 10, 10, []);
+  assert.equal(state.player.hp, hpBefore, 'Creative mode must block all damage');
+});
+
+test('high heart BPM triggers cardiac arrest death and active bleeding drains blood to exsanguination', () => {
+  // 1) Heart Attack (>200 BPM sustained >= 2.5s)
+  const heartState = createInitialSimulationState(0, null, []);
+  heartState.phase = 'playing';
+  heartState.elapsedTime = 30;
+  heartState.player.x = 26;
+  heartState.player.z = 26;
+  heartState.player.heartBpm = 205;
+  heartState.player.bloodPct = 35;
+  heartState.player.sanity = 10;
+  heartState.player.bodyParts.torso.torn = true;
+  heartState.player.bodyParts.torso.bleeding = true;
+  let sawHeartAttack = false;
+  for (let i = 0; i < 60 * 4; i++) {
+    const ev = stepSimulation(heartState, { ...emptyInput(), forward: true, sprint: true }, 1 / 60);
+    if (ev.some((e) => e.type === 'heart_attack')) {
+      sawHeartAttack = true;
+      break;
+    }
+  }
+  assert.equal(sawHeartAttack, true);
+  assert.equal(heartState.player.heartStopped, true);
+
+  // 2) Blood Loss Death (<= 15% blood while bleeding)
+  const bleedState = createInitialSimulationState(0, null, []);
+  bleedState.phase = 'playing';
+  bleedState.player.x = 26;
+  bleedState.player.z = 26;
+  bleedState.player.bloodPct = 16;
+  bleedState.player.bodyParts.leftArm.bleeding = true;
+  let sawBloodDeath = false;
+  for (let i = 0; i < 120; i++) {
+    const ev = stepSimulation(bleedState, emptyInput(), 1 / 60);
+    if (ev.some((e) => e.type === 'blood_loss_death')) {
+      sawBloodDeath = true;
+      break;
+    }
+  }
+  assert.equal(sawBloodDeath, true);
+  assert.ok(bleedState.player.bloodPct <= 15);
+});
+
+test('medical tools follow IRL self-use vs teammate-only rules and heal bones, blood, heart, and prosthetics', () => {
+  const state = createInitialSimulationState(0, null, []);
+  state.phase = 'playing';
+  for (const id of [
+    'bandage',
+    'splint',
+    'blood_bag',
+    'defibrillator',
+    'heal_dart',
+    'adrenaline',
+    'medkit',
+    'stitch_kit',
+    'prosthetic_leg',
+  ]) {
+    state.craftedCounts[`rec_med_${id}`] = 2;
+  }
+
+  // Self-use blocked for Defib, Adrenaline, Stitch Kit IRL
+  assert.equal(useMedicalTool(state, 'defibrillator', undefined, 'self').ok, false);
+  assert.equal(useMedicalTool(state, 'adrenaline', undefined, 'self').ok, false);
+  assert.equal(useMedicalTool(state, 'stitch_kit', undefined, 'self').ok, false);
+
+  // Self-use works for Bandage, Splint, Blood Bag, Medkit, and Prosthetic Leg (if blood >= 50%)
+  state.player.bodyParts.leftLeg.bleeding = true;
+  state.player.bodyParts.leftLeg.broken = true;
+  state.player.bodyParts.leftLeg.torn = true;
+  state.player.bloodPct = 35;
+
+  assert.equal(useMedicalTool(state, 'prosthetic_leg', 'leftLeg', 'self').ok, false, 'Prosthetic requires >=50% blood');
+  assert.equal(useMedicalTool(state, 'bandage', 'leftLeg', 'self').ok, true);
+  assert.equal(state.player.bodyParts.leftLeg.bleeding, false);
+
+  assert.equal(useMedicalTool(state, 'splint', 'leftLeg', 'self').ok, true);
+  assert.equal(state.player.bodyParts.leftLeg.broken, false);
+
+  assert.equal(useMedicalTool(state, 'blood_bag', undefined, 'self').ok, true);
+  assert.ok(state.player.bloodPct >= 70);
+
+  assert.equal(useMedicalTool(state, 'prosthetic_leg', 'leftLeg', 'self').ok, true);
+  assert.equal(state.player.bodyParts.leftLeg.prosthetic, true);
+  assert.equal(state.player.bodyParts.leftLeg.torn, false);
+
+  // Heal dart spawns projectile in world
+  const dartRes = useMedicalTool(state, 'heal_dart', undefined, 'self');
+  assert.equal(dartRes.ok, true);
+  assert.equal(state.darts.length, 1);
+
+  // Co-op teammate usage: Stitch Kit requires proximity <= 3.5m; Adrenaline requires teammate blood >= 45%
+  state.remotePlayers.push({
+    id: 'ally-1',
+    name: 'Friend',
+    x: state.player.x + 8,
+    y: state.player.y,
+    z: state.player.z,
+    yaw: 0,
+    hp: 0,
+    maxHp: 5,
+    bloodPct: 30,
+    heartBpm: 0,
+    heartStopped: true,
+    downed: true,
+    passedOut: false,
+    walkDistance: 0,
+    isMoving: false,
+    isSprinting: false,
+    flashlightOn: true,
+    bodyParts: state.player.bodyParts,
+    lastSeen: Date.now(),
+  });
+  assert.equal(useMedicalTool(state, 'stitch_kit', 'rightArm', 'ally-1').ok, false, 'Too far (>3.5m) for Stitch Kit');
+  state.remotePlayers[0].x = state.player.x + 1.5;
+  assert.equal(useMedicalTool(state, 'adrenaline', undefined, 'ally-1').ok, false, 'Teammate needs blood bag before adrenaline');
+  state.remotePlayers[0].bloodPct = 65;
+  assert.equal(useMedicalTool(state, 'adrenaline', undefined, 'ally-1').ok, true);
+  assert.equal(useMedicalTool(state, 'defibrillator', undefined, 'ally-1').ok, true);
+  assert.equal(useMedicalTool(state, 'stitch_kit', 'rightArm', 'ally-1').ok, true);
+
+  // Receiving defibrillator + stitch kit + adrenaline from teammate
+  state.player.heartStopped = true;
+  state.player.downed = true;
+  state.player.bodyParts.rightArm.torn = true;
+  applyIncomingMedicalAction(state, 'defibrillator', 'Friend');
+  assert.equal(state.player.heartStopped, false);
+  assert.equal(state.player.downed, false);
+  applyIncomingMedicalAction(state, 'stitch_kit', 'Friend', 'rightArm');
+  assert.equal(state.player.bodyParts.rightArm.torn, false);
 });

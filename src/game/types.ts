@@ -41,7 +41,8 @@ export type RecipeCategory =
   | 'trap'
   | 'torch'
   | 'gear'
-  | 'tool';
+  | 'tool'
+  | 'medical';
 
 export type StructureKind =
   | 'wall'
@@ -50,7 +51,37 @@ export type StructureKind =
   | 'purifier'
   | 'campfire'
   | 'torch'
-  | 'trap';
+  | 'trap'
+  | 'computer';
+
+export type BodyPartId =
+  | 'head'
+  | 'torso'
+  | 'leftArm'
+  | 'rightArm'
+  | 'leftLeg'
+  | 'rightLeg';
+
+export interface BodyPartState {
+  id: BodyPartId;
+  label: string;
+  hp: number;
+  bleeding: boolean;
+  broken: boolean;
+  torn: boolean;
+  prosthetic: boolean;
+}
+
+export type MedicalToolId =
+  | 'bandage'
+  | 'splint'
+  | 'blood_bag'
+  | 'defibrillator'
+  | 'heal_dart'
+  | 'adrenaline'
+  | 'medkit'
+  | 'stitch_kit'
+  | 'prosthetic_leg';
 
 export interface RecipeIngredient {
   materialId: string;
@@ -76,6 +107,8 @@ export interface CraftRecipe {
   batteryBoost?: number;
   speedBoostSec?: number;
   isPurifier?: boolean;
+  medicalTool?: MedicalToolId;
+  selfUsable?: boolean;
 }
 
 export type ResourceNodeKind =
@@ -138,6 +171,41 @@ export interface BuiltStructure {
   maxHp: number;
   chestItems: Record<string, number>;
   triggered?: boolean;
+  ownerId?: string;
+}
+
+export interface DartProjectile {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  senderId: string;
+}
+
+export interface RemotePlayerState {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  bloodPct: number;
+  heartBpm: number;
+  heartStopped: boolean;
+  downed: boolean;
+  passedOut: boolean;
+  walkDistance: number;
+  isMoving: boolean;
+  isSprinting: boolean;
+  flashlightOn: boolean;
+  bodyParts: Record<BodyPartId, BodyPartState>;
+  lastSeen: number;
 }
 
 export type EnemyBehaviorState =
@@ -260,6 +328,13 @@ export interface PlayerState {
   selectedBuildRecipeId: string | null;
   frostbite: number;
   nearHeatSource: boolean;
+  creativeMode: boolean;
+  heartBpm: number;
+  cardiacOverloadTimer: number;
+  heartStopped: boolean;
+  bloodPct: number;
+  downed: boolean;
+  bodyParts: Record<BodyPartId, BodyPartState>;
 }
 
 export interface InputState {
@@ -306,6 +381,11 @@ export type SimEventType =
   | 'purifier_attached'
   | 'thunder_strike'
   | 'frostbite_damage'
+  | 'heart_attack'
+  | 'blood_loss_death'
+  | 'medical_use'
+  | 'heal_dart_fire'
+  | 'open_computer'
   | 'victory'
   | 'defeat';
 
@@ -321,6 +401,7 @@ export interface SimEvent {
 export interface SimulationState {
   phase: GamePhase;
   outcome: GameOutcome;
+  deathReason: string | null;
   elapsedTime: number;
   timeOfDay: number;
   dayCount: number;
@@ -346,6 +427,7 @@ export interface SimulationState {
   damageTaken: number;
   passoutCount: number;
   bunniesKilled: number;
+  creativeMode: boolean;
   inventory: Record<string, number>;
   craftedCounts: Record<string, number>;
   player: PlayerState;
@@ -354,7 +436,15 @@ export interface SimulationState {
   resourceNodes: ResourceNode[];
   animals: AnimalState[];
   structures: BuiltStructure[];
+  darts: DartProjectile[];
+  remotePlayers: RemotePlayerState[];
+  roomCode: string;
+  multiplayerConnected: boolean;
+  localPlayerId: string;
+  localPlayerName: string;
   activeChestId: string | null;
+  activeComputerId: string | null;
+  activeChunkKeys: string[];
   buildPreviewValid: boolean;
   buildPreviewNearRiver: boolean;
   enemies: EnemyState[];
@@ -365,6 +455,7 @@ export interface SimulationState {
 export interface HudSnapshot {
   phase: GamePhase;
   outcome: GameOutcome;
+  deathReason: string | null;
   hp: number;
   maxHp: number;
   stamina: number;
@@ -409,6 +500,12 @@ export interface HudSnapshot {
   firstPerson: boolean;
   muted: boolean;
   quality: QualityPreset;
+  creativeMode: boolean;
+  heartBpm: number;
+  heartStopped: boolean;
+  bloodPct: number;
+  downed: boolean;
+  bodyParts: Record<BodyPartId, BodyPartState>;
   inventory: Record<string, number>;
   craftedCounts: Record<string, number>;
   totalMaterialsFound: number;
@@ -423,4 +520,11 @@ export interface HudSnapshot {
   buildPreviewNearRiver: boolean;
   structures: BuiltStructure[];
   activeChestId: string | null;
+  activeComputerId: string | null;
+  remotePlayers: RemotePlayerState[];
+  roomCode: string;
+  multiplayerConnected: boolean;
+  localPlayerName: string;
+  distanceFromCamp: number;
+  activeChunksCount: number;
 }

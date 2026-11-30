@@ -10,7 +10,9 @@ interface GameHudProps {
   onRestart: () => void;
   onToggleFirstPerson: () => void;
   onToggleQuality: () => void;
+  onToggleCreative: () => void;
   onOpenCrafting: () => void;
+  onOpenBoneViewer: () => void;
   onToggleBuildMode: () => void;
   onConfirmBuild: () => void;
   onHunt: () => void;
@@ -59,16 +61,21 @@ export const GameHud: FC<GameHudProps> = ({
   onRestart,
   onToggleFirstPerson,
   onToggleQuality,
+  onToggleCreative,
   onOpenCrafting,
+  onOpenBoneViewer,
   onToggleBuildMode,
   onConfirmBuild,
   onHunt,
 }) => {
-  const lowHp = hud.hp <= 2;
-  const lowSanity = hud.sanity < 30 && !hud.passedOut;
-  const freezing = hud.frostbite > 20;
+  const lowHp = hud.hp <= 2 && !hud.creativeMode;
+  const lowSanity = hud.sanity < 30 && !hud.passedOut && !hud.creativeMode;
+  const freezing = hud.frostbite > 20 && !hud.creativeMode;
   const compassDeg = Math.round((hud.compassBearingRad * 180) / Math.PI);
   const wBadge = weatherBadge(hud.weather);
+  const injuredCount = Object.values(hud.bodyParts).filter(
+    (bp) => bp.bleeding || bp.broken || bp.torn,
+  ).length;
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none select-none">
@@ -314,6 +321,38 @@ export const GameHud: FC<GameHudProps> = ({
             </div>
           </div>
 
+          {/* Heart BPM & Blood % Row (clickable to open Bone Viewer [K]) */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenBoneViewer();
+            }}
+            className="pointer-events-auto flex items-center justify-between gap-1 pt-1 mt-0.5 border-t border-[#1e293b]/90 text-left cursor-pointer hover:bg-[#111827]/70 px-0.5"
+            title="Open Skeletal Bone Viewer & Medical Tools [K]"
+          >
+            <span
+              className="font-mono-hud text-[9px] sm:text-[10px] font-bold"
+              style={{
+                color: hud.heartStopped || hud.heartBpm >= 180 ? '#ef4444' : hud.heartBpm >= 130 ? '#fbbf24' : '#34d399',
+              }}
+            >
+              💓 {hud.heartStopped ? 'STOP' : `${hud.heartBpm}`}
+            </span>
+            <span
+              className="font-mono-hud text-[9px] sm:text-[10px] font-bold"
+              style={{ color: hud.bloodPct <= 30 ? '#ef4444' : '#f87171' }}
+            >
+              🩸 {hud.bloodPct}%
+            </span>
+            <span
+              className="font-mono-hud text-[8px] sm:text-[9px] font-bold"
+              style={{ color: injuredCount > 0 ? '#fca5a5' : '#94a3b8' }}
+            >
+              {injuredCount > 0 ? `🦴${injuredCount}!` : '🩻[K]'}
+            </span>
+          </button>
+
           {/* Frostbite Gauge (Snow / Cold) or Heatwave Indicator */}
           {(hud.weather === 'snow' || hud.frostbite > 0) && (
             <div className="flex items-center gap-1.5 pt-1 border-t border-[#1e293b]/90" title="Frostbite Level (Find campfire or torch to warm up!)">
@@ -340,8 +379,8 @@ export const GameHud: FC<GameHudProps> = ({
         </div>
       </div>
 
-      {/* Top-Center Objective Compass + Day/Night & Weather Readout */}
-      <div className="fixed top-[148px] sm:top-[164px] md:top-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 max-w-[94vw]">
+      {/* Top-Center Objective Compass + Day/Night, Weather, Distance & Co-op Status */}
+      <div className="fixed top-[178px] sm:top-[192px] md:top-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 max-w-[94vw]">
         <div className="flex items-center gap-2 px-2.5 py-1 bg-[#090d14]/90 border border-[#334155]">
           <svg
             viewBox="0 0 24 24"
@@ -360,21 +399,48 @@ export const GameHud: FC<GameHudProps> = ({
           </div>
         </div>
 
-        {/* Compact Day/Night & Weather Bar on Desktop */}
+        {/* Compact Day/Night, Weather, Infinite Wilderness & MP Readout on Desktop */}
         <div className="hidden md:flex items-center gap-2 px-2.5 py-0.5 bg-[#090d14]/88 border text-[11px] font-mono-hud tabular-nums" style={{ borderColor: wBadge.border }}>
           <span className="text-[#e2e8f0]">
-            {timePhaseIcon(hud.timePhase)} DAY {hud.dayCount} · {hud.formattedClock} · {hud.timePhase.toUpperCase()}
+            {timePhaseIcon(hud.timePhase)} DAY {hud.dayCount} · {hud.formattedClock}
           </span>
           <span className="text-[#475569]">|</span>
           <span style={{ color: wBadge.color }}>
             {wBadge.icon} {wBadge.label}
+          </span>
+          <span className="text-[#475569]">|</span>
+          <span className="text-[#94a3b8]">
+            {hud.distanceFromCamp > 72 ? `♾️ OUTER WOODS ${hud.distanceFromCamp}M` : `CAMP ${hud.distanceFromCamp}M`}
+          </span>
+          <span className="text-[#475569]">|</span>
+          <span style={{ color: hud.multiplayerConnected ? '#34d399' : '#94a3b8' }}>
+            🌐 {hud.roomCode} ({hud.remotePlayers.length + 1}P)
           </span>
         </div>
       </div>
 
       {/* Top-Right Compact Square Utility Buttons + Mobile Weather/Day Readout */}
       <div className="fixed top-2.5 right-2.5 sm:top-4 sm:right-4 flex flex-col items-end gap-1.5 pointer-events-auto">
-        <div className="grid grid-cols-3 sm:flex items-center gap-1 sm:gap-2">
+        <div className="grid grid-cols-4 sm:flex items-center gap-1 sm:gap-2">
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="toggle-creative-hud"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleCreative();
+            }}
+            aria-label={hud.creativeMode ? 'Disable Creative Mode' : 'Enable Creative Mode'}
+            title="Toggle Creative Mode (Invincible + Infinite Items)"
+            className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center border font-mono-hud text-[10px] font-bold tracking-tight cursor-pointer"
+            style={{
+              backgroundColor: hud.creativeMode ? '#7c3aed' : 'rgba(9, 13, 20, 0.9)',
+              borderColor: hud.creativeMode ? '#ddd6fe' : '#475569',
+              color: hud.creativeMode ? '#ffffff' : '#c4b5fd',
+            }}
+          >
+            {hud.creativeMode ? '✨' : 'CR'}
+          </button>
           <button
             type="button"
             tabIndex={-1}
@@ -567,9 +633,9 @@ export const GameHud: FC<GameHudProps> = ({
           </div>
         </div>
 
-        {/* Desktop Quick Crafting / Hunt / Build Buttons (hidden when MobileControls renders touch action bar) */}
+        {/* Desktop Quick Crafting / Bone Viewer / Hunt / Build Buttons */}
         {!mobileControlsEnabled && (
-          <div className="flex items-center gap-1.5 pointer-events-auto">
+          <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 pointer-events-auto">
             <button
               type="button"
               data-testid="open-crafting-btn"
@@ -577,9 +643,21 @@ export const GameHud: FC<GameHudProps> = ({
                 e.currentTarget.blur();
                 onOpenCrafting();
               }}
-              className="px-3 py-2 bg-[#090d14]/92 hover:bg-[#1e293b] border border-[#f59e0b]/70 font-mono-hud text-xs font-bold text-[#fde68a] tracking-wide cursor-pointer"
+              className="px-2 py-1.5 sm:px-3 sm:py-2 bg-[#090d14]/92 hover:bg-[#1e293b] border border-[#f59e0b]/70 font-mono-hud text-[10px] sm:text-xs font-bold text-[#fde68a] tracking-wide cursor-pointer whitespace-nowrap"
             >
-              🔨 CRAFT [C] ({hud.totalMaterialsFound} MATS)
+              🔨 CRAFT [C]
+            </button>
+
+            <button
+              type="button"
+              data-testid="open-bone-viewer-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenBoneViewer();
+              }}
+              className="px-2 py-1.5 sm:px-3 sm:py-2 bg-[#090d14]/92 hover:bg-[#1e293b] border border-[#ef4444]/65 font-mono-hud text-[10px] sm:text-xs font-bold text-[#fecaca] tracking-wide cursor-pointer whitespace-nowrap"
+            >
+              🩻 BONES [K]
             </button>
 
             <button
@@ -588,7 +666,7 @@ export const GameHud: FC<GameHudProps> = ({
                 e.currentTarget.blur();
                 onHunt();
               }}
-              className="px-3 py-2 bg-[#090d14]/92 hover:bg-[#1e293b] border border-[#ef4444]/65 font-mono-hud text-xs font-bold text-[#fecaca] tracking-wide cursor-pointer"
+              className="hidden sm:inline-flex px-3 py-2 bg-[#090d14]/92 hover:bg-[#1e293b] border border-[#f97316]/65 font-mono-hud text-xs font-bold text-[#fed7aa] tracking-wide cursor-pointer whitespace-nowrap"
             >
               🗡️ HUNT [H] · {hud.equippedWeaponName ?? 'FIST'}
             </button>
@@ -600,7 +678,7 @@ export const GameHud: FC<GameHudProps> = ({
                   e.currentTarget.blur();
                   onToggleBuildMode();
                 }}
-                className="px-3 py-2 border font-mono-hud text-xs font-bold tracking-wide cursor-pointer"
+                className="px-2 py-1.5 sm:px-3 sm:py-2 border font-mono-hud text-[10px] sm:text-xs font-bold tracking-wide cursor-pointer whitespace-nowrap"
                 style={{
                   backgroundColor: hud.buildMode ? '#0284c7' : 'rgba(9, 13, 20, 0.92)',
                   borderColor: hud.buildMode ? '#7dd3fc' : '#475569',
@@ -620,10 +698,10 @@ export const GameHud: FC<GameHudProps> = ({
         )}
       </div>
 
-      {/* Bottom-Right Subtle Key Hint */}
+      {/* Bottom-Right Subtle Key Hint (desktop wide screens only) */}
       {!mobileControlsEnabled && (
-        <div className="fixed bottom-4 right-4 font-mono-hud text-[11px] text-[#94a3b8] hud-text-stroke">
-          [F] Torch {hud.flashlightOn ? 'ON' : 'OFF'} · [E] Take/Gather · [C] Craft · [V] {hud.firstPerson ? '1P' : '3P'}
+        <div className="hidden lg:block fixed bottom-4 right-4 font-mono-hud text-[11px] text-[#94a3b8] hud-text-stroke">
+          [F] Torch · [E] Gather/Chrome · [C] Craft · [K] Bones · [V] {hud.firstPerson ? '1P' : '3P'}
         </div>
       )}
     </div>

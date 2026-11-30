@@ -260,6 +260,54 @@ export function createStructureMesh(
     );
     bait.position.y = 0.08;
     g.add(ring, bait);
+  } else if (st.kind === 'computer') {
+    const desk = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.72, 0.78), woodMat);
+    desk.position.y = 0.36;
+    const monitorFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(0.92, 0.62, 0.1),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.6 }),
+    );
+    monitorFrame.position.set(0, 1.12, -0.1);
+    const stand = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.22, 0.14),
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 }),
+    );
+    stand.position.set(0, 0.82, -0.1);
+    const screen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.82, 0.52),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
+    );
+    screen.position.set(0, 1.12, -0.045);
+    screen.rotation.y = Math.PI;
+    const screenFront = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.82, 0.52),
+      new THREE.MeshBasicMaterial({ color: 0xf8fafc }),
+    );
+    screenFront.position.set(0, 1.12, -0.044);
+    // Chrome logo emblem on screen
+    const logoRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.08, 0.15, 16),
+      new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide }),
+    );
+    logoRing.position.set(0, 1.13, -0.04);
+    const logoCore = new THREE.Mesh(
+      new THREE.CircleGeometry(0.075, 16),
+      new THREE.MeshBasicMaterial({ color: 0x2563eb, side: THREE.DoubleSide }),
+    );
+    logoCore.position.set(0, 1.13, -0.038);
+    const keyboard = new THREE.Mesh(
+      new THREE.BoxGeometry(0.68, 0.04, 0.22),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 }),
+    );
+    keyboard.position.set(0, 0.74, 0.18);
+    const tower = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.48, 0.44),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.6, roughness: 0.4 }),
+    );
+    tower.position.set(0.48, 0.96, -0.05);
+    const screenLight = new THREE.PointLight(0x38bdf8, 1.6, 7, 1.8);
+    screenLight.position.set(0, 1.15, 0.25);
+    g.add(desk, stand, monitorFrame, screen, screenFront, logoRing, logoCore, keyboard, tower, screenLight);
   }
 
   return g;
@@ -319,6 +367,7 @@ export function updateBuildPreviewMesh(
   else if (kind === 'purifier') { sx = 0.75; sy = 1.1; sz = 0.75; }
   else if (kind === 'torch') { sx = 0.4; sy = 1.8; sz = 0.4; }
   else if (kind === 'trap') { sx = 0.9; sy = 0.25; sz = 0.9; }
+  else if (kind === 'computer') { sx = 1.3; sy = 1.45; sz = 0.8; }
 
   solid.scale.set(sx / 1.4, sy / 1.4, sz / 0.8);
   solid.position.y = sy * 0.5;

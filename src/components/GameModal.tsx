@@ -1,4 +1,4 @@
-import type { FC } from 'react';
+import { useState, type FC } from 'react';
 import type { HudSnapshot } from '../game/types';
 
 interface GameModalProps {
@@ -7,6 +7,8 @@ interface GameModalProps {
   onRestart: () => void;
   onReturnToTitle: () => void;
   onToggleQuality: () => void;
+  onToggleCreative: () => void;
+  onJoinRoom: (roomCode: string, playerName?: string) => void;
   onOpenDownload: () => void;
 }
 
@@ -16,8 +18,12 @@ export const GameModal: FC<GameModalProps> = ({
   onRestart,
   onReturnToTitle,
   onToggleQuality,
+  onToggleCreative,
+  onJoinRoom,
   onOpenDownload,
 }) => {
+  const [roomInput, setRoomInput] = useState(hud.roomCode);
+
   if (hud.phase !== 'paused' && hud.phase !== 'gameover') return null;
 
   const isVictory = hud.phase === 'gameover' && hud.outcome === 'victory';
@@ -32,16 +38,16 @@ export const GameModal: FC<GameModalProps> = ({
               {isVictory
                 ? 'SECTOR 4 CLEARED'
                 : isDefeat
-                  ? 'SIGNAL LOST'
+                  ? hud.deathReason ?? 'SIGNAL LOST'
                   : `DAY ${hud.dayCount} · ${hud.formattedClock} · ${hud.weather.toUpperCase()}`}
             </div>
             <h2
-              className="text-3xl font-bold tracking-wider uppercase mt-0.5"
+              className="text-2xl sm:text-3xl font-bold tracking-wider uppercase mt-0.5"
               style={{
                 color: isVictory ? '#34d399' : isDefeat ? '#ef4444' : '#f1f5f9',
               }}
             >
-              {isVictory ? 'ESCAPED THE WOODS' : isDefeat ? 'CONSUMED BY STATIC' : 'PAUSED'}
+              {isVictory ? 'ESCAPED THE WOODS' : isDefeat ? 'FLATLINE' : 'PAUSED'}
             </h2>
           </div>
           <img
@@ -52,7 +58,7 @@ export const GameModal: FC<GameModalProps> = ({
         </div>
 
         {/* 4 Tabular Stat Tiles */}
-        <div className="grid grid-cols-4 gap-2 mb-6 tabular-nums">
+        <div className="grid grid-cols-4 gap-2 mb-5 tabular-nums">
           <div className="bg-[#06090f] border border-[#1e293b] p-2.5 text-center">
             <div className="font-mono-hud text-[10px] tracking-widest text-[#94a3b8]">PAGES</div>
             <div className="font-mono-hud text-xl font-bold text-[#f8fafc] mt-1">
@@ -60,27 +66,45 @@ export const GameModal: FC<GameModalProps> = ({
             </div>
           </div>
           <div className="bg-[#06090f] border border-[#1e293b] p-2.5 text-center">
-            <div className="font-mono-hud text-[10px] tracking-widest text-[#94a3b8]">TIME</div>
-            <div className="font-mono-hud text-xl font-bold text-[#f8fafc] mt-1">
-              {hud.elapsedSeconds}S
+            <div className="font-mono-hud text-[10px] tracking-widest text-[#94a3b8]">BPM</div>
+            <div className="font-mono-hud text-xl font-bold text-[#f87171] mt-1">
+              {hud.heartStopped ? '0' : hud.heartBpm}
             </div>
           </div>
           <div className="bg-[#06090f] border border-[#1e293b] p-2.5 text-center">
-            <div className="font-mono-hud text-[10px] tracking-widest text-[#94a3b8]">HITS</div>
-            <div className="font-mono-hud text-xl font-bold text-[#f8fafc] mt-1">
-              {hud.damageTaken}
+            <div className="font-mono-hud text-[10px] tracking-widest text-[#94a3b8]">BLOOD</div>
+            <div className="font-mono-hud text-xl font-bold text-[#ef4444] mt-1">
+              {hud.bloodPct}%
             </div>
           </div>
           <div className="bg-[#06090f] border border-[#1e293b] p-2.5 text-center">
-            <div className="font-mono-hud text-[10px] tracking-widest text-[#94a3b8]">MATS</div>
-            <div className="font-mono-hud text-xl font-bold text-[#fde047] mt-1">
-              {hud.totalMaterialsFound}
+            <div className="font-mono-hud text-[10px] tracking-widest text-[#94a3b8]">DIST</div>
+            <div className="font-mono-hud text-xl font-bold text-[#38bdf8] mt-1">
+              {hud.distanceFromCamp}M
             </div>
           </div>
         </div>
 
+        {/* Co-op Room Switcher */}
+        <div className="flex items-center gap-2 mb-4 bg-[#06090f] border border-[#1e293b] p-2">
+          <span className="font-mono-hud text-[10px] text-[#34d399] font-bold">ROOM:</span>
+          <input
+            type="text"
+            value={roomInput}
+            onChange={(e) => setRoomInput(e.target.value.toUpperCase())}
+            className="flex-1 px-2 py-1 bg-[#0b1017] border border-[#334155] font-mono-hud text-xs text-[#f8fafc]"
+          />
+          <button
+            type="button"
+            onClick={() => onJoinRoom(roomInput)}
+            className="px-2.5 py-1 bg-[#0284c7] hover:bg-[#0ea5e9] font-mono-hud text-[10px] font-bold text-white uppercase cursor-pointer"
+          >
+            JOIN ({hud.remotePlayers.length + 1})
+          </button>
+        </div>
+
         {/* Primary & Secondary Actions */}
-        <div className="flex flex-col gap-2.5">
+        <div className="flex flex-col gap-2">
           {hud.phase === 'paused' ? (
             <button
               type="button"
@@ -106,6 +130,22 @@ export const GameModal: FC<GameModalProps> = ({
             </button>
           )}
 
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleCreative();
+            }}
+            className="w-full py-2 font-mono-hud text-xs font-bold tracking-wider uppercase border cursor-pointer"
+            style={{
+              backgroundColor: hud.creativeMode ? '#7c3aed' : '#0f172a',
+              borderColor: hud.creativeMode ? '#ddd6fe' : '#334155',
+              color: '#f8fafc',
+            }}
+          >
+            {hud.creativeMode ? '✨ CREATIVE MODE: ON (CLICK FOR SURVIVAL)' : '✨ ENABLE CREATIVE MODE'}
+          </button>
+
           {hud.phase === 'paused' && (
             <button
               type="button"
@@ -113,7 +153,7 @@ export const GameModal: FC<GameModalProps> = ({
                 e.currentTarget.blur();
                 onRestart();
               }}
-              className="w-full py-2.5 bg-[#1e293b] hover:bg-[#334155] text-[#e2e8f0] font-bold tracking-wider uppercase border border-[#475569] cursor-pointer"
+              className="w-full py-2 bg-[#1e293b] hover:bg-[#334155] text-[#e2e8f0] font-bold tracking-wider uppercase border border-[#475569] cursor-pointer"
             >
               RESTART RUN
             </button>
@@ -125,7 +165,7 @@ export const GameModal: FC<GameModalProps> = ({
               e.currentTarget.blur();
               onToggleQuality();
             }}
-            className="w-full py-2.5 bg-[#0f172a] hover:bg-[#1e293b] font-mono-hud text-xs font-bold tracking-wider uppercase border border-[#334155] cursor-pointer"
+            className="w-full py-2 bg-[#0f172a] hover:bg-[#1e293b] font-mono-hud text-xs font-bold tracking-wider uppercase border border-[#334155] cursor-pointer"
             style={{ color: hud.quality === 'high' ? '#93c5fd' : '#fde68a' }}
           >
             GRAPHICS: {hud.quality === 'high' ? 'HIGH (3D SCANS)' : 'LOW (RETRO)'}
@@ -137,7 +177,7 @@ export const GameModal: FC<GameModalProps> = ({
               e.currentTarget.blur();
               onOpenDownload();
             }}
-            className="w-full py-2.5 bg-[#0f172a] hover:bg-[#1e293b] text-[#bae6fd] font-mono-hud text-xs font-bold tracking-wider uppercase border border-[#38bdf8]/50 cursor-pointer"
+            className="w-full py-2 bg-[#0f172a] hover:bg-[#1e293b] text-[#bae6fd] font-mono-hud text-xs font-bold tracking-wider uppercase border border-[#38bdf8]/50 cursor-pointer"
           >
             📲 DOWNLOAD APP (APK / EXE)
           </button>
@@ -148,7 +188,7 @@ export const GameModal: FC<GameModalProps> = ({
               e.currentTarget.blur();
               onReturnToTitle();
             }}
-            className="w-full py-2.5 bg-[#0f172a] hover:bg-[#1e293b] text-[#94a3b8] font-bold tracking-wider uppercase border border-[#334155] cursor-pointer"
+            className="w-full py-2 bg-[#0f172a] hover:bg-[#1e293b] text-[#94a3b8] font-bold tracking-wider uppercase border border-[#334155] cursor-pointer"
           >
             RETURN TO TITLE
           </button>

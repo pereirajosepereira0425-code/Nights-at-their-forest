@@ -1,10 +1,15 @@
-import type { FC } from 'react';
+import { useState, type FC } from 'react';
 import type { QualityPreset } from '../game/types';
 
 interface TitleScreenProps {
   onStart: () => void;
   quality: QualityPreset;
   onToggleQuality: () => void;
+  creativeMode: boolean;
+  onToggleCreative: () => void;
+  roomCode: string;
+  playerName: string;
+  onJoinRoom: (roomCode: string, playerName?: string) => void;
   onOpenDownload: () => void;
   bestPages: number;
   bestTimeSeconds: number | null;
@@ -14,14 +19,22 @@ export const TitleScreen: FC<TitleScreenProps> = ({
   onStart,
   quality,
   onToggleQuality,
+  creativeMode,
+  onToggleCreative,
+  roomCode,
+  playerName,
+  onJoinRoom,
   onOpenDownload,
   bestPages,
   bestTimeSeconds,
 }) => {
+  const [roomInput, setRoomInput] = useState(roomCode);
+  const [nameInput, setNameInput] = useState(playerName);
+
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-5 sm:p-10">
       {/* Upper-left calm negative-space lockup */}
-      <div className="max-w-lg pointer-events-auto">
+      <div className="max-w-xl pointer-events-auto">
         <div className="flex items-center gap-3 mb-3">
           <img
             src="/assets/avatar/items/14532846222-skeptic-head/preview.png"
@@ -30,10 +43,10 @@ export const TitleScreen: FC<TitleScreenProps> = ({
           />
           <div className="leading-tight">
             <div className="font-mono-hud text-xs tracking-[0.2em] text-[#94a3b8] uppercase">
-              SURVIVOR · POOLBIDD
+              SURVIVOR · {playerName.toUpperCase()}
             </div>
             <div className="font-mono-hud text-[11px] text-[#f59e0b]">
-              🌲 PINEWOOD SECTOR 4 · NIGHTFALL & WEATHER
+              🌲 INFINITE PINEWOOD WILDERNESS · CLEAR START · 1/150 RARE NIGHT WEATHER
             </div>
           </div>
         </div>
@@ -41,18 +54,16 @@ export const TitleScreen: FC<TitleScreenProps> = ({
         {/* Bespoke inline SVG Title Lockup */}
         <svg
           viewBox="0 0 420 132"
-          className="w-full max-w-[400px] h-auto drop-shadow-[0_6px_18px_rgba(0,0,0,0.9)]"
+          className="w-full max-w-[390px] h-auto drop-shadow-[0_6px_18px_rgba(0,0,0,0.9)]"
           role="img"
           aria-label="DEAD TIMBER"
         >
-          {/* Jagged pine horizon bar */}
           <path
             d="M6 94 L24 72 L36 86 L56 58 L74 88 L98 68 L114 94 L414 94"
             fill="none"
             stroke="#334155"
             strokeWidth="2.5"
           />
-          {/* Claw slash marks */}
           <path
             d="M320 14 L290 116 M340 18 L312 118 M360 24 L334 120"
             stroke="#b91c1c"
@@ -91,7 +102,7 @@ export const TitleScreen: FC<TitleScreenProps> = ({
         </svg>
 
         <div className="mt-2 font-mono-hud text-[11px] tracking-wider text-[#cbd5e1]/90 hud-text-stroke">
-          🔨 500 Craftables · 🪵 300 Materials · 🐇 Wildlife · ⛈️ Dynamic Weather · 👁️ Night Horrors
+          ♾️ Infinite Chunks · 🩻 Bone Viewer + 💓 BPM + 🩸 Blood · 💻 Craftable Chrome PC · 🧑‍🤝‍🧑 Co-op MP
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-2.5">
@@ -100,11 +111,29 @@ export const TitleScreen: FC<TitleScreenProps> = ({
             data-start="true"
             onClick={(e) => {
               e.currentTarget.blur();
+              onJoinRoom(roomInput, nameInput);
               onStart();
             }}
             className="px-7 py-3.5 bg-[#b91c1c] hover:bg-[#dc2626] active:translate-y-0.5 text-[#f8fafc] font-bold text-lg tracking-wider uppercase border-2 border-[#fca5a5]/40 shadow-[0_6px_0_#450a0a] transition-transform cursor-pointer"
           >
             ENTER THE WOODS
+          </button>
+
+          <button
+            type="button"
+            data-testid="toggle-creative-title"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleCreative();
+            }}
+            className="px-4 py-3 border-2 font-mono-hud text-xs font-bold tracking-wider uppercase cursor-pointer"
+            style={{
+              backgroundColor: creativeMode ? '#7c3aed' : 'rgba(11,16,24,0.92)',
+              borderColor: creativeMode ? '#ddd6fe' : '#475569',
+              color: creativeMode ? '#ffffff' : '#cbd5e1',
+            }}
+          >
+            {creativeMode ? '✨ CREATIVE MODE: ON' : '✨ CREATIVE: OFF (SURVIVAL)'}
           </button>
 
           <button
@@ -138,11 +167,39 @@ export const TitleScreen: FC<TitleScreenProps> = ({
             </div>
           )}
         </div>
+
+        {/* Multiplayer Co-op Room Strip */}
+        <div className="mt-3 flex flex-wrap items-center gap-2 bg-[#090d14]/90 border border-[#334155] p-2 max-w-md">
+          <span className="font-mono-hud text-[10px] text-[#34d399] font-bold">🌐 CO-OP ROOM:</span>
+          <input
+            type="text"
+            value={roomInput}
+            onChange={(e) => setRoomInput(e.target.value.toUpperCase())}
+            placeholder="FOREST-1"
+            aria-label="Co-op Room Code"
+            className="w-24 px-2 py-1 bg-[#06080b] border border-[#475569] font-mono-hud text-xs text-[#f8fafc]"
+          />
+          <input
+            type="text"
+            value={nameInput}
+            onChange={(e) => setNameInput(e.target.value)}
+            placeholder="Name"
+            aria-label="Survivor Name"
+            className="w-24 px-2 py-1 bg-[#06080b] border border-[#475569] font-mono-hud text-xs text-[#f8fafc]"
+          />
+          <button
+            type="button"
+            onClick={() => onJoinRoom(roomInput, nameInput)}
+            className="px-2.5 py-1 bg-[#0284c7] hover:bg-[#0ea5e9] font-mono-hud text-[10px] font-bold text-white uppercase cursor-pointer"
+          >
+            SET ROOM
+          </button>
+        </div>
       </div>
 
       {/* Flat borderless single-line control hint */}
       <div className="w-full text-center font-mono-hud text-[11px] sm:text-xs tracking-wider text-[#cbd5e1]/85 hud-text-stroke">
-        WASD Move · Shift Sprint · F Torch · E Gather/Take · C Craft (500) · B Build · H/Click Hunt · Esc Pause
+        WASD Move · Shift Sprint · F Torch · E Interact/Chrome · C Craft (500) · K Bone Viewer · B Build · H Hunt
       </div>
     </div>
   );

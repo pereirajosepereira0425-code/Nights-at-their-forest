@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { BoneViewerModal } from './components/BoneViewerModal';
 import { ChestModal } from './components/ChestModal';
+import { ChromeComputerModal } from './components/ChromeComputerModal';
 import { CraftingDrawer } from './components/CraftingDrawer';
 import { DownloadAppModal } from './components/DownloadAppModal';
 import { GameHud } from './components/GameHud';
@@ -9,11 +11,13 @@ import { TitleScreen } from './components/TitleScreen';
 import { MATERIALS_CATALOG } from './game/catalogMaterials';
 import { RECIPES_CATALOG } from './game/catalogRecipes';
 import { createForestHorrorEngine, type ForestHorrorEngine } from './game/engine';
+import { createInitialBodyParts } from './game/rules';
 import type { HudSnapshot } from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
   outcome: 'none',
+  deathReason: null,
   hp: 5,
   maxHp: 5,
   stamina: 100,
@@ -33,15 +37,15 @@ const INITIAL_HUD: HudSnapshot = {
   totalPages: 6,
   gateUnlocked: false,
   elapsedSeconds: 0,
-  timeOfDay: 19.2,
+  timeOfDay: 19.0,
   dayCount: 1,
   timePhase: 'dusk',
-  formattedClock: '19:12',
-  weather: 'rain',
+  formattedClock: '19:00',
+  weather: 'clear',
   frostbite: 0,
   nearHeatSource: true,
   lightningFlash: 0,
-  nearestThreatDist: 99,
+  nearestThreatDist: 56,
   staticIntensity: 0,
   activePrompt: null,
   lastCollectedTitle: null,
@@ -58,9 +62,15 @@ const INITIAL_HUD: HudSnapshot = {
   firstPerson: false,
   muted: false,
   quality: 'high',
+  creativeMode: false,
+  heartBpm: 72,
+  heartStopped: false,
+  bloodPct: 100,
+  downed: false,
+  bodyParts: createInitialBodyParts(),
   inventory: {},
-  craftedCounts: {},
-  totalMaterialsFound: 8,
+  craftedCounts: { rec_med_bandage: 2, rec_med_splint: 1 },
+  totalMaterialsFound: 9,
   totalMaterialsCatalog: MATERIALS_CATALOG.length,
   totalCraftablesCatalog: RECIPES_CATALOG.length,
   equippedWeaponId: null,
@@ -72,6 +82,13 @@ const INITIAL_HUD: HudSnapshot = {
   buildPreviewNearRiver: false,
   structures: [],
   activeChestId: null,
+  activeComputerId: null,
+  remotePlayers: [],
+  roomCode: 'FOREST-1',
+  multiplayerConnected: false,
+  localPlayerName: 'poolBidd',
+  distanceFromCamp: 6,
+  activeChunksCount: 0,
 };
 
 function detectTouchViewport(): boolean {
@@ -89,6 +106,7 @@ export default function App() {
   const [mobileControlsEnabled, setMobileControlsEnabled] = useState<boolean>(detectTouchViewport);
   const [touchSprint, setTouchSprint] = useState(false);
   const [craftingOpen, setCraftingOpen] = useState(false);
+  const [boneViewerOpen, setBoneViewerOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
 
   const [hud, setHud] = useState<HudSnapshot>(() => {
@@ -125,25 +143,54 @@ export default function App() {
 
   // Release pointer lock whenever an interactive modal/drawer opens
   useEffect(() => {
-    if (craftingOpen || downloadOpen || Boolean(hud.activeChestId)) {
+    if (
+      craftingOpen ||
+      boneViewerOpen ||
+      downloadOpen ||
+      Boolean(hud.activeChestId) ||
+      Boolean(hud.activeComputerId)
+    ) {
       if (document.pointerLockElement) {
         document.exitPointerLock?.();
       }
     }
-  }, [craftingOpen, downloadOpen, hud.activeChestId]);
+  }, [craftingOpen, boneViewerOpen, downloadOpen, hud.activeChestId, hud.activeComputerId]);
 
-  // Close crafting/download on phase exit + support [C] shortcut during gameplay
+  // Shortcuts: [C] Craft, [K] Bone Viewer, [Esc] close open modals
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
-      if (e.code === 'KeyC' && !e.repeat && hud.phase === 'playing' && !hud.activeChestId && !downloadOpen) {
+      if (
+        e.code === 'KeyC' &&
+        !e.repeat &&
+        hud.phase === 'playing' &&
+        !hud.activeChestId &&
+        !hud.activeComputerId &&
+        !downloadOpen
+      ) {
         e.preventDefault();
+        setBoneViewerOpen(false);
         setCraftingOpen((prev) => !prev);
+      } else if (
+        e.code === 'KeyK' &&
+        !e.repeat &&
+        hud.phase === 'playing' &&
+        !hud.activeChestId &&
+        !hud.activeComputerId &&
+        !downloadOpen
+      ) {
+        e.preventDefault();
+        setCraftingOpen(false);
+        setBoneViewerOpen((prev) => !prev);
       } else if (e.code === 'Escape' && !e.repeat) {
         if (downloadOpen) {
           setDownloadOpen(false);
+        } else if (hud.activeComputerId) {
+          engineRef.current?.closeComputer();
+        } else if (boneViewerOpen) {
+          setBoneViewerOpen(false);
         } else if (craftingOpen) {
           setCraftingOpen(false);
         }
@@ -152,7 +199,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.phase, hud.activeChestId, craftingOpen, downloadOpen]);
+  }, [hud.phase, hud.activeChestId, hud.activeComputerId, craftingOpen, boneViewerOpen, downloadOpen]);
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-[#06080b]">
@@ -168,10 +215,16 @@ export default function App() {
           onStart={() => {
             setTouchSprint(false);
             setCraftingOpen(false);
+            setBoneViewerOpen(false);
             engineRef.current?.start();
           }}
           quality={hud.quality}
           onToggleQuality={() => engineRef.current?.toggleQuality()}
+          creativeMode={hud.creativeMode}
+          onToggleCreative={() => engineRef.current?.toggleCreativeMode()}
+          roomCode={hud.roomCode}
+          playerName={hud.localPlayerName}
+          onJoinRoom={(code, name) => engineRef.current?.joinRoom(code, name)}
           onOpenDownload={() => setDownloadOpen(true)}
           bestPages={hud.bestPages}
           bestTimeSeconds={hud.bestTimeSeconds}
@@ -187,43 +240,58 @@ export default function App() {
             onToggleMute={() => engineRef.current?.toggleMute()}
             onTogglePause={() => {
               setCraftingOpen(false);
+              setBoneViewerOpen(false);
               engineRef.current?.pause();
             }}
             onRestart={() => {
               setTouchSprint(false);
               setCraftingOpen(false);
+              setBoneViewerOpen(false);
               engineRef.current?.restart();
             }}
             onToggleFirstPerson={() => engineRef.current?.toggleFirstPerson()}
             onToggleQuality={() => engineRef.current?.toggleQuality()}
-            onOpenCrafting={() => setCraftingOpen(true)}
+            onToggleCreative={() => engineRef.current?.toggleCreativeMode()}
+            onOpenCrafting={() => {
+              setBoneViewerOpen(false);
+              setCraftingOpen(true);
+            }}
+            onOpenBoneViewer={() => {
+              setCraftingOpen(false);
+              setBoneViewerOpen(true);
+            }}
             onToggleBuildMode={() => engineRef.current?.toggleBuildMode()}
             onConfirmBuild={() => engineRef.current?.confirmBuild()}
             onHunt={() => engineRef.current?.triggerHunt()}
           />
 
-          {mobileControlsEnabled && !craftingOpen && !hud.activeChestId && (
-            <MobileControls
-              flashlightOn={hud.flashlightOn}
-              sprinting={touchSprint}
-              hasInteractPrompt={Boolean(hud.activePrompt)}
-              buildMode={hud.buildMode}
-              onVirtualMove={(x, y) => engineRef.current?.setVirtualMove(x, y)}
-              onJump={() => engineRef.current?.triggerJump()}
-              onToggleFlashlight={() => engineRef.current?.toggleFlashlight()}
-              onToggleSprint={() => {
-                setTouchSprint((prev) => {
-                  const next = !prev;
-                  engineRef.current?.setTouchSprint(next);
-                  return next;
-                });
-              }}
-              onInteract={() => engineRef.current?.triggerInteract()}
-              onOpenCrafting={() => setCraftingOpen(true)}
-              onHunt={() => engineRef.current?.triggerHunt()}
-              onConfirmBuild={() => engineRef.current?.confirmBuild()}
-            />
-          )}
+          {mobileControlsEnabled &&
+            !craftingOpen &&
+            !boneViewerOpen &&
+            !hud.activeChestId &&
+            !hud.activeComputerId && (
+              <MobileControls
+                flashlightOn={hud.flashlightOn}
+                sprinting={touchSprint}
+                hasInteractPrompt={Boolean(hud.activePrompt)}
+                buildMode={hud.buildMode}
+                onVirtualMove={(x, y) => engineRef.current?.setVirtualMove(x, y)}
+                onJump={() => engineRef.current?.triggerJump()}
+                onToggleFlashlight={() => engineRef.current?.toggleFlashlight()}
+                onToggleSprint={() => {
+                  setTouchSprint((prev) => {
+                    const next = !prev;
+                    engineRef.current?.setTouchSprint(next);
+                    return next;
+                  });
+                }}
+                onInteract={() => engineRef.current?.triggerInteract()}
+                onOpenCrafting={() => setCraftingOpen(true)}
+                onOpenBoneViewer={() => setBoneViewerOpen(true)}
+                onHunt={() => engineRef.current?.triggerHunt()}
+                onConfirmBuild={() => engineRef.current?.confirmBuild()}
+              />
+            )}
 
           {craftingOpen && (
             <CraftingDrawer
@@ -231,6 +299,20 @@ export default function App() {
               onCraft={(recipeId) => engineRef.current?.craftRecipe(recipeId)}
               onUseOrEquip={(recipeId) => engineRef.current?.useOrEquipItem(recipeId)}
               onClose={() => setCraftingOpen(false)}
+            />
+          )}
+
+          {boneViewerOpen && (
+            <BoneViewerModal
+              hud={hud}
+              onUseMedicalTool={(toolId, partId, targetRemoteId) =>
+                engineRef.current?.useMedicalTool(toolId, partId, targetRemoteId) ?? {
+                  ok: false,
+                  message: 'Engine unavailable',
+                }
+              }
+              onOpenCrafting={() => setCraftingOpen(true)}
+              onClose={() => setBoneViewerOpen(false)}
             />
           )}
 
@@ -243,6 +325,10 @@ export default function App() {
               onClose={() => engineRef.current?.closeChest()}
             />
           )}
+
+          {hud.activeComputerId && (
+            <ChromeComputerModal onClose={() => engineRef.current?.closeComputer()} />
+          )}
         </>
       )}
 
@@ -253,14 +339,18 @@ export default function App() {
           onRestart={() => {
             setTouchSprint(false);
             setCraftingOpen(false);
+            setBoneViewerOpen(false);
             engineRef.current?.restart();
           }}
           onReturnToTitle={() => {
             setTouchSprint(false);
             setCraftingOpen(false);
+            setBoneViewerOpen(false);
             engineRef.current?.returnToTitle();
           }}
           onToggleQuality={() => engineRef.current?.toggleQuality()}
+          onToggleCreative={() => engineRef.current?.toggleCreativeMode()}
+          onJoinRoom={(code, name) => engineRef.current?.joinRoom(code, name)}
           onOpenDownload={() => setDownloadOpen(true)}
         />
       )}

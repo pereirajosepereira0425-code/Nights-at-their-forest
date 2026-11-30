@@ -454,6 +454,76 @@ export class HorrorAudioEngine {
     osc.stop(t + 0.13);
   }
 
+  public playHeartbeatPulse(bpm: number): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    const intensity = Math.min(0.28, Math.max(0.05, (bpm - 110) / 360));
+    [0, 0.14].forEach((offset, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(idx === 0 ? 64 : 52, t + offset);
+      osc.frequency.exponentialRampToValueAtTime(28, t + offset + 0.09);
+      g.gain.setValueAtTime(intensity * (idx === 0 ? 1 : 0.72), t + offset);
+      g.gain.exponentialRampToValueAtTime(0.001, t + offset + 0.11);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t + offset);
+      osc.stop(t + offset + 0.12);
+    });
+  }
+
+  public playMedicalUse(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    [523.25, 659.25].forEach((f, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t + i * 0.07);
+      g.gain.setValueAtTime(0.14, t + i * 0.07);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.07 + 0.22);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t + i * 0.07);
+      osc.stop(t + i * 0.07 + 0.24);
+    });
+  }
+
+  public playDefibrillator(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(1400, t);
+    osc.frequency.exponentialRampToValueAtTime(110, t + 0.24);
+    g.gain.setValueAtTime(0.28, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.28);
+  }
+
+  public playDartFire(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(980, t);
+    osc.frequency.exponentialRampToValueAtTime(260, t + 0.09);
+    g.gain.setValueAtTime(0.18, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.11);
+  }
+
   public playVictory(): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const t = this.ctx.currentTime;

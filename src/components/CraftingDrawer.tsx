@@ -12,6 +12,7 @@ interface CraftingDrawerProps {
 
 const RECIPE_CATS: Array<{ id: RecipeCategory | 'all'; label: string }> = [
   { id: 'all', label: 'ALL' },
+  { id: 'medical', label: '🩺 MEDICAL' },
   { id: 'weapon', label: 'WEAPONS' },
   { id: 'wall', label: 'WALLS' },
   { id: 'chest', label: 'CHESTS' },
@@ -56,14 +57,14 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
       if (q && !rec.name.toLowerCase().includes(q) && !rec.description.toLowerCase().includes(q)) {
         return false;
       }
-      if (onlyCraftable) {
+      if (onlyCraftable && !hud.creativeMode) {
         const can = rec.ingredients.every((ing) => (hud.inventory[ing.materialId] ?? 0) >= ing.count);
         if (!can && (hud.craftedCounts[rec.id] ?? 0) === 0) return false;
       }
       return true;
     });
     return list.slice(0, 80); // Render crisp virtualized slice of top 80 matches for 60fps UI
-  }, [recipeCat, search, onlyCraftable, hud.inventory, hud.craftedCounts]);
+  }, [recipeCat, search, onlyCraftable, hud.inventory, hud.craftedCounts, hud.creativeMode]);
 
   const filteredMaterials = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -81,7 +82,7 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-[#1e293b] bg-[#070a0f]">
           <div className="flex items-center gap-3">
             <h2 className="text-lg sm:text-xl font-bold tracking-wider text-[#f8fafc] uppercase">
-              🔨 FIELD WORKBENCH
+              🔨 FIELD WORKBENCH {hud.creativeMode ? '✨ CREATIVE' : ''}
             </h2>
             <div className="flex border border-[#334155]">
               <button
@@ -125,7 +126,7 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={tab === 'craft' ? 'Search 500 craftables (spear, wall, chest, fountain, purifier)...' : 'Search 300 materials...'}
+              placeholder={tab === 'craft' ? 'Search 500 craftables (chrome, bandage, splint, wall, purifier)...' : 'Search 300 materials...'}
               className="flex-1 min-w-[200px] px-3 py-1.5 bg-[#06080b] border border-[#334155] font-mono-hud text-xs text-[#f1f5f9] focus:outline-none focus:border-[#38bdf8]"
             />
             {tab === 'craft' && (
@@ -175,10 +176,10 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
           {tab === 'craft' ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {filteredRecipes.map((rec) => {
-                const canCraft = rec.ingredients.every(
+                const canCraft = hud.creativeMode || rec.ingredients.every(
                   (ing) => (hud.inventory[ing.materialId] ?? 0) >= ing.count,
                 );
-                const ownedCount = hud.craftedCounts[rec.id] ?? 0;
+                const ownedCount = hud.creativeMode ? Math.max(99, hud.craftedCounts[rec.id] ?? 0) : (hud.craftedCounts[rec.id] ?? 0);
                 const isEquipped = hud.equippedWeaponId === rec.id;
 
                 return (
@@ -198,13 +199,21 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
                           T{rec.tier} {ownedCount > 0 ? `· x${ownedCount}` : ''}
                         </div>
                       </div>
+                      {rec.medicalTool && (
+                        <div
+                          className="font-mono-hud text-[9px] font-bold mt-0.5"
+                          style={{ color: rec.selfUsable ? '#86efac' : '#fdba74' }}
+                        >
+                          {rec.selfUsable ? '✓ USABLE ON SELF & TEAMMATES IRL' : '🤝 TEAMMATE-ONLY IRL (AVAILABLE IN SOLO)'}
+                        </div>
+                      )}
                       <div className="text-[11px] text-[#94a3b8] mt-1">{rec.description}</div>
 
                       <div className="flex flex-wrap gap-1.5 mt-2">
                         {rec.ingredients.map((ing) => {
                           const mat = MATERIALS_BY_ID.get(ing.materialId);
                           const have = hud.inventory[ing.materialId] ?? 0;
-                          const enough = have >= ing.count;
+                          const enough = hud.creativeMode || have >= ing.count;
                           return (
                             <span
                               key={ing.materialId}
@@ -215,7 +224,7 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
                                 color: enough ? '#86efac' : '#fca5a5',
                               }}
                             >
-                              {mat?.emoji} {mat?.name ?? ing.materialId} {have}/{ing.count}
+                              {mat?.emoji} {mat?.name ?? ing.materialId} {hud.creativeMode ? '∞' : `${have}/${ing.count}`}
                             </span>
                           );
                         })}
@@ -234,7 +243,7 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
                           color: '#f8fafc',
                         }}
                       >
-                        CRAFT
+                        {hud.creativeMode ? 'GET (CREATIVE)' : 'CRAFT'}
                       </button>
 
                       {ownedCount > 0 && (
@@ -252,7 +261,7 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
                               ? isEquipped
                                 ? '✓ EQUIPPED'
                                 : 'EQUIP'
-                              : 'USE / EAT'}
+                              : 'USE'}
                         </button>
                       )}
                     </div>

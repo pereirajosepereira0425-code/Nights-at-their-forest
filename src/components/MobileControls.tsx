@@ -11,6 +11,7 @@ interface MobileControlsProps {
   onToggleSprint: () => void;
   onInteract: () => void;
   onOpenCrafting: () => void;
+  onOpenBoneViewer: () => void;
   onHunt: () => void;
   onConfirmBuild: () => void;
 }
@@ -26,6 +27,7 @@ export const MobileControls: FC<MobileControlsProps> = ({
   onToggleSprint,
   onInteract,
   onOpenCrafting,
+  onOpenBoneViewer,
   onHunt,
   onConfirmBuild,
 }) => {
@@ -118,6 +120,19 @@ export const MobileControls: FC<MobileControlsProps> = ({
               TAKE
             </button>
           )}
+
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Open Bone Viewer and Medical"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onOpenBoneViewer();
+            }}
+            className="w-12 h-12 rounded-full bg-[#090d14]/88 active:bg-[#1e293b] border-2 border-[#ef4444]/80 text-[#fecaca] font-mono-hud text-[10px] font-bold"
+          >
+            MEDS
+          </button>
 
           <button
             type="button"

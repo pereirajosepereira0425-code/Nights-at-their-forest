@@ -234,3 +234,27 @@ test('hunting bunny with crafted spear awards drops and increments bunniesKilled
   assert.equal(bunny.alive, false);
   assert.equal(state.bunniesKilled, 1);
 });
+
+test('catalog includes craftable Google Chrome Computer and all 9 Medical Tools', () => {
+  const pc = RECIPES_BY_ID.get('rec_starter_chrome_computer');
+  assert.ok(pc, 'Chrome Field Terminal recipe must exist');
+  assert.equal(pc.placeableKind, 'computer');
+
+  const medToolIds = [
+    'bandage',
+    'splint',
+    'blood_bag',
+    'defibrillator',
+    'heal_dart',
+    'adrenaline',
+    'medkit',
+    'stitch_kit',
+    'prosthetic_leg',
+  ];
+  for (const id of medToolIds) {
+    const rec = RECIPES_BY_ID.get(`rec_med_${id}`);
+    assert.ok(rec, `Medical recipe rec_med_${id} must exist`);
+    assert.equal(rec.medicalTool, id);
+    assert.equal(rec.category, 'medical');
+  }
+});

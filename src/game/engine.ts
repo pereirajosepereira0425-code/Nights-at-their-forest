@@ -2,7 +2,12 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createAnimalVisual, updateAnimalVisual, type AnimalVisual } from './animalBuilder';
 import { HorrorAudioEngine } from './audio';
-import { animatePoolBiddRig, loadPoolBiddAvatar, type PoolBiddRig } from './avatarLoader';
+import {
+  animatePoolBiddRig,
+  createRemoteTeammateMesh,
+  loadPoolBiddAvatar,
+  type PoolBiddRig,
+} from './avatarLoader';
 import {
   createBuildPreviewMesh,
   createResourceNodeMesh,
@@ -11,6 +16,7 @@ import {
 } from './buildingBuilder';
 import { MATERIALS_CATALOG } from './catalogMaterials';
 import { RECIPES_BY_ID, RECIPES_CATALOG } from './catalogRecipes';
+import { CHUNK_SIZE, generateInfiniteChunk } from './chunkGenerator';
 import {
   computeDayNightAtmosphere,
   createDarkAdaptationState,
@@ -19,20 +25,34 @@ import {
 } from './darkness';
 import { createEnemyVisual, updateEnemyVisual, type EnemyVisual } from './enemyBuilder';
 import { buildRetroForestScene, type BuiltForest } from './forestBuilder';
+import { MultiplayerClient } from './multiplayerClient';
 import { applyForestQualityPreset, upgradeForestWithRealScans } from './realisticForestAssets';
 import {
+  applyIncomingMedicalAction,
   computeTargetGuidance,
   craftItem,
   createInitialSimulationState,
   formatGameClock,
   getBuildPreviewPose,
   placeStructure,
+  serializeLocalToRemoteState,
+  setToast,
   stepSimulation,
+  toggleCreativeMode as toggleSimCreativeMode,
   transferChestItem,
+  useMedicalTool as simUseMedicalTool,
   useOrEquipCraftedItem,
 } from './rules';
 import { createWorldTextures } from './textures';
-import type { GamePhase, HudSnapshot, InputState, QualityPreset, SimulationState } from './types';
+import type {
+  BodyPartId,
+  GamePhase,
+  HudSnapshot,
+  InputState,
+  MedicalToolId,
+  QualityPreset,
+  SimulationState,
+} from './types';
 import { generateWorldLayout, groundHeightAt } from './worldData';
 
 const PARTICLE_COUNT = 160;
@@ -69,12 +89,20 @@ export interface ForestHorrorEngine {
   setTouchSprint: (active: boolean) => void;
   setQuality: (preset: QualityPreset) => void;
   toggleQuality: () => void;
+  toggleCreativeMode: () => void;
   craftRecipe: (recipeId: string) => void;
   useOrEquipItem: (recipeId: string) => void;
+  useMedicalTool: (
+    toolId: MedicalToolId,
+    partId?: BodyPartId,
+    targetRemoteId?: string,
+  ) => { ok: boolean; message: string };
   toggleBuildMode: (recipeId?: string) => void;
   confirmBuild: () => void;
   closeChest: () => void;
+  closeComputer: () => void;
   transferChest: (chestId: string, itemKey: string, dir: 'deposit' | 'withdraw', amount?: number) => void;
+  joinRoom: (roomCode: string, playerName?: string) => void;
   dispose: () => void;
 }
 
@@ -139,13 +167,13 @@ export function createForestHorrorEngine(
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x09101c);
-  scene.fog = new THREE.FogExp2(0x09101c, 0.027);
+  scene.fog = new THREE.FogExp2(0x09101c, 0.025);
 
   const camera = new THREE.PerspectiveCamera(
     68,
     (mountEl.clientWidth || window.innerWidth) / (mountEl.clientHeight || window.innerHeight),
     0.1,
-    180,
+    185,
   );
 
   const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -219,7 +247,7 @@ export function createForestHorrorEngine(
     enemyVisuals.set(e.id, vis);
   }
 
-  // Animals Visuals (Bunnies, Foxes, Stags)
+  // Animals Visuals
   const animalVisuals = new Map<string, AnimalVisual>();
   for (const a of sim.animals) {
     const vis = createAnimalVisual(a, !isSoftwareGl);
@@ -233,6 +261,139 @@ export function createForestHorrorEngine(
     const mesh = createResourceNodeMesh(node, textures);
     scene.add(mesh);
     nodeVisuals.set(node.id, mesh);
+  }
+
+  // Shared Geometries/Materials for Infinite Wilderness Chunks (zero leaks!)
+  const chunkTrunkGeo = new THREE.CylinderGeometry(0.28, 0.42, 3.6, 7);
+  const chunkCanopy1Geo = new THREE.ConeGeometry(2.0, 3.2, 7);
+  const chunkCanopy2Geo = new THREE.ConeGeometry(1.4, 2.5, 7);
+  const chunkRockGeo = new THREE.DodecahedronGeometry(0.85, 0);
+  const chunkTrunkMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: textures.barkColor,
+    bumpMap: textures.barkBump,
+    bumpScale: 0.04,
+    roughness: 0.9,
+  });
+  const chunkPineMat = new THREE.MeshStandardMaterial({
+    color: 0x164e2e,
+    roughness: 0.88,
+  });
+  const chunkRockMat = new THREE.MeshStandardMaterial({
+    color: 0x94a3b8,
+    map: textures.stoneColor,
+    roughness: 0.85,
+  });
+
+  const activeChunkVisuals = new Map<
+    string,
+    { group: THREE.Group; groundGeo: THREE.PlaneGeometry }
+  >();
+
+  function syncInfiniteChunkVisuals(): void {
+    const activeSet = new Set(sim.activeChunkKeys);
+
+    // 1. Dispose chunks that walked out of range
+    for (const [key, entry] of activeChunkVisuals.entries()) {
+      if (!activeSet.has(key)) {
+        scene.remove(entry.group);
+        entry.groundGeo.dispose();
+        activeChunkVisuals.delete(key);
+      }
+    }
+
+    // 2. Build visuals for newly loaded outer chunks
+    for (const key of sim.activeChunkKeys) {
+      if (activeChunkVisuals.has(key)) continue;
+      const [cxStr, czStr] = key.split(',');
+      const cx = Number(cxStr);
+      const cz = Number(czStr);
+      const chunkData = generateInfiniteChunk(cx, cz);
+      const chunkGroup = new THREE.Group();
+      const originX = cx * CHUNK_SIZE;
+      const originZ = cz * CHUNK_SIZE;
+
+      // Ground tile seamlessly matching forest terrain heightfield
+      const groundGeo = new THREE.PlaneGeometry(CHUNK_SIZE + 0.5, CHUNK_SIZE + 0.5, 8, 8);
+      groundGeo.rotateX(-Math.PI / 2);
+      const pos = groundGeo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const lx = pos.getX(i);
+        const lz = pos.getZ(i);
+        pos.setY(i, groundHeightAt(originX + lx, originZ + lz));
+      }
+      groundGeo.computeVertexNormals();
+      const groundMesh = new THREE.Mesh(groundGeo, forest.terrainMat);
+      groundMesh.position.set(originX, 0, originZ);
+      groundMesh.receiveShadow = true;
+      chunkGroup.add(groundMesh);
+
+      // Trees
+      for (const t of chunkData.trees) {
+        const ty = groundHeightAt(t.x, t.z);
+        const treeG = new THREE.Group();
+        treeG.position.set(t.x, ty, t.z);
+        treeG.scale.setScalar(t.scale);
+        treeG.rotation.y = t.rotation;
+
+        const trunk = new THREE.Mesh(chunkTrunkGeo, chunkTrunkMat);
+        trunk.position.y = 1.8;
+        treeG.add(trunk);
+
+        if (t.kind === 'pine') {
+          const c1 = new THREE.Mesh(chunkCanopy1Geo, chunkPineMat);
+          c1.position.y = 4.0;
+          const c2 = new THREE.Mesh(chunkCanopy2Geo, chunkPineMat);
+          c2.position.y = 5.6;
+          treeG.add(c1, c2);
+        }
+        chunkGroup.add(treeG);
+      }
+
+      // Rocks
+      for (const rk of chunkData.rocks) {
+        const ry = groundHeightAt(rk.x, rk.z);
+        const rMesh = new THREE.Mesh(chunkRockGeo, chunkRockMat);
+        rMesh.position.set(rk.x, ry + rk.scaleY * 0.35, rk.z);
+        rMesh.scale.set(rk.scaleX, rk.scaleY, rk.scaleZ);
+        rMesh.rotation.y = rk.rotation;
+        chunkGroup.add(rMesh);
+      }
+
+      scene.add(chunkGroup);
+      activeChunkVisuals.set(key, { group: chunkGroup, groundGeo });
+    }
+
+    // 3. Ensure resourceNodes & animals visuals stay synced with active chunks
+    const liveNodeIds = new Set(sim.resourceNodes.map((n) => n.id));
+    for (const [id, mesh] of nodeVisuals.entries()) {
+      if (!liveNodeIds.has(id)) {
+        scene.remove(mesh);
+        nodeVisuals.delete(id);
+      }
+    }
+    for (const node of sim.resourceNodes) {
+      if (!nodeVisuals.has(node.id)) {
+        const mesh = createResourceNodeMesh(node, textures);
+        scene.add(mesh);
+        nodeVisuals.set(node.id, mesh);
+      }
+    }
+
+    const liveAnimalIds = new Set(sim.animals.map((a) => a.id));
+    for (const [id, vis] of animalVisuals.entries()) {
+      if (!liveAnimalIds.has(id)) {
+        scene.remove(vis.root);
+        animalVisuals.delete(id);
+      }
+    }
+    for (const a of sim.animals) {
+      if (!animalVisuals.has(a.id)) {
+        const vis = createAnimalVisual(a, !isSoftwareGl);
+        scene.add(vis.root);
+        animalVisuals.set(a.id, vis);
+      }
+    }
   }
 
   // Built Player Structures & Build Hologram Preview
@@ -262,6 +423,63 @@ export function createForestHorrorEngine(
       if (!aliveIds.has(id)) {
         scene.remove(entry.group);
         structureVisuals.delete(id);
+      }
+    }
+  }
+
+  // Heal Dart Projectile Pool
+  const dartPool: THREE.Mesh[] = [];
+  const dartGeo = new THREE.CapsuleGeometry(0.06, 0.35, 4, 6);
+  dartGeo.rotateX(Math.PI / 2);
+  const dartMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x22d3ee,
+    emissiveIntensity: 1.5,
+  });
+  for (let i = 0; i < 12; i++) {
+    const m = new THREE.Mesh(dartGeo, dartMat);
+    m.visible = false;
+    scene.add(m);
+    dartPool.push(m);
+  }
+
+  // Remote Multiplayer Teammate Meshes
+  const remoteVisuals = new Map<string, THREE.Group>();
+  function syncRemoteTeammatesVisuals(elapsed: number): void {
+    const aliveIds = new Set<string>();
+    for (const rp of sim.remotePlayers) {
+      aliveIds.add(rp.id);
+      let mesh = remoteVisuals.get(rp.id);
+      if (!mesh) {
+        mesh = createRemoteTeammateMesh(rp.name);
+        scene.add(mesh);
+        remoteVisuals.set(rp.id, mesh);
+      }
+      mesh.position.set(rp.x, rp.y, rp.z);
+      mesh.rotation.y = rp.yaw;
+
+      const body = mesh.getObjectByName('remote-body');
+      if (body) {
+        body.rotation.x = rp.downed || rp.passedOut ? -Math.PI * 0.45 : 0;
+        body.position.y = rp.downed || rp.passedOut ? 0.25 : Math.abs(Math.sin(rp.walkDistance * 2.5)) * 0.05;
+      }
+      const orb = mesh.getObjectByName('remote-status-orb') as THREE.Mesh | undefined;
+      if (orb) {
+        const orbMat = orb.material as THREE.MeshBasicMaterial;
+        orbMat.color.setHex(
+          rp.heartStopped || rp.downed
+            ? 0xef4444
+            : rp.bloodPct < 55
+              ? 0xf59e0b
+              : 0x34d399,
+        );
+        orb.position.y = 2.22 + Math.sin(elapsed * 4) * 0.06;
+      }
+    }
+    for (const [id, mesh] of remoteVisuals.entries()) {
+      if (!aliveIds.has(id)) {
+        scene.remove(mesh);
+        remoteVisuals.delete(id);
       }
     }
   }
@@ -406,9 +624,65 @@ export function createForestHorrorEngine(
   let lastPassedOut = false;
   let lastQuality: QualityPreset = quality;
   let lastChestId: string | null = sim.activeChestId;
+  let lastComputerId: string | null = sim.activeComputerId;
+  let lastCreative = sim.creativeMode;
+  let lastBpm = Math.round(sim.player.heartBpm);
+  let lastBlood = Math.round(sim.player.bloodPct);
   let lastBuildMode = sim.player.buildMode;
   let lastStructCount = sim.structures.length;
+  let lastRemoteCount = sim.remotePlayers.length;
   let lastToast: string | null = sim.statusToast;
+
+  // WebSocket Co-op Multiplayer Client
+  const mpClient = new MultiplayerClient(sim.localPlayerId, {
+    onConnectionChange: (connected) => {
+      sim.multiplayerConnected = connected;
+      pushHud(true);
+    },
+    onWelcome: (roomCode, peers, structures) => {
+      sim.roomCode = roomCode;
+      sim.remotePlayers = peers;
+      for (const st of structures) {
+        if (!sim.structures.some((existing) => existing.id === st.id)) {
+          sim.structures.push(st);
+          if (st.kind === 'wall' || st.kind === 'chest' || st.kind === 'fountain' || st.kind === 'computer') {
+            sim.colliders.push({ id: `col-${st.id}`, x: st.x, z: st.z, radius: st.radius, kind: 'structure' });
+          }
+        }
+      }
+      syncStructuresVisuals();
+      pushHud(true);
+    },
+    onPeerState: (peer) => {
+      if (peer.id === sim.localPlayerId) return;
+      const idx = sim.remotePlayers.findIndex((p) => p.id === peer.id);
+      if (idx >= 0) sim.remotePlayers[idx] = peer;
+      else sim.remotePlayers.push(peer);
+    },
+    onPeerLeave: (playerId) => {
+      sim.remotePlayers = sim.remotePlayers.filter((p) => p.id !== playerId);
+      pushHud(true);
+    },
+    onStructure: (st) => {
+      if (!sim.structures.some((existing) => existing.id === st.id)) {
+        sim.structures.push(st);
+        if (st.kind === 'wall' || st.kind === 'chest' || st.kind === 'fountain' || st.kind === 'computer') {
+          sim.colliders.push({ id: `col-${st.id}`, x: st.x, z: st.z, radius: st.radius, kind: 'structure' });
+        }
+        syncStructuresVisuals();
+        pushHud(true);
+      }
+    },
+    onMedicalAction: (toolId, _fromId, fromName, partId) => {
+      const evs = applyIncomingMedicalAction(sim, toolId, fromName, partId);
+      handleSimEvents(evs);
+      pushHud(true);
+    },
+  });
+
+  if (autostart) {
+    mpClient.connect(sim.roomCode, serializeLocalToRemoteState(sim));
+  }
 
   const keysHeld = new Set<string>();
   const justPressedQueue = new Set<string>();
@@ -437,6 +711,8 @@ export function createForestHorrorEngine(
   function pushHud(force = false): void {
     const now = performance.now();
     const isPassedOut = sim.player.passedOutTimer > 0;
+    const roundedBpm = Math.round(sim.player.heartBpm);
+    const roundedBlood = Math.round(sim.player.bloodPct);
     const changed =
       sim.phase !== lastPhase ||
       sim.pagesCollected !== lastPages ||
@@ -446,8 +722,13 @@ export function createForestHorrorEngine(
       isPassedOut !== lastPassedOut ||
       quality !== lastQuality ||
       sim.activeChestId !== lastChestId ||
+      sim.activeComputerId !== lastComputerId ||
+      sim.creativeMode !== lastCreative ||
+      roundedBpm !== lastBpm ||
+      roundedBlood !== lastBlood ||
       sim.player.buildMode !== lastBuildMode ||
       sim.structures.length !== lastStructCount ||
+      sim.remotePlayers.length !== lastRemoteCount ||
       sim.statusToast !== lastToast;
 
     if (!force && !changed && now - lastHudSync < 90) return;
@@ -461,8 +742,13 @@ export function createForestHorrorEngine(
     lastPassedOut = isPassedOut;
     lastQuality = quality;
     lastChestId = sim.activeChestId;
+    lastComputerId = sim.activeComputerId;
+    lastCreative = sim.creativeMode;
+    lastBpm = roundedBpm;
+    lastBlood = roundedBlood;
     lastBuildMode = sim.player.buildMode;
     lastStructCount = sim.structures.length;
+    lastRemoteCount = sim.remotePlayers.length;
     lastToast = sim.statusToast;
 
     const guide = computeTargetGuidance(sim);
@@ -475,6 +761,7 @@ export function createForestHorrorEngine(
     onHudUpdate({
       phase: sim.phase,
       outcome: sim.outcome,
+      deathReason: sim.deathReason,
       hp: Math.round(sim.player.hp),
       maxHp: sim.player.maxHp,
       stamina: Math.round(sim.player.stamina),
@@ -519,6 +806,19 @@ export function createForestHorrorEngine(
       firstPerson,
       muted: audio.isMuted(),
       quality,
+      creativeMode: sim.creativeMode,
+      heartBpm: roundedBpm,
+      heartStopped: sim.player.heartStopped,
+      bloodPct: roundedBlood,
+      downed: sim.player.downed,
+      bodyParts: {
+        head: { ...sim.player.bodyParts.head },
+        torso: { ...sim.player.bodyParts.torso },
+        leftArm: { ...sim.player.bodyParts.leftArm },
+        rightArm: { ...sim.player.bodyParts.rightArm },
+        leftLeg: { ...sim.player.bodyParts.leftLeg },
+        rightLeg: { ...sim.player.bodyParts.rightLeg },
+      },
       inventory: { ...sim.inventory },
       craftedCounts: { ...sim.craftedCounts },
       totalMaterialsFound,
@@ -533,6 +833,13 @@ export function createForestHorrorEngine(
       buildPreviewNearRiver: sim.buildPreviewNearRiver,
       structures: sim.structures.map((s) => ({ ...s, chestItems: { ...s.chestItems } })),
       activeChestId: sim.activeChestId,
+      activeComputerId: sim.activeComputerId,
+      remotePlayers: sim.remotePlayers.map((rp) => ({ ...rp })),
+      roomCode: sim.roomCode,
+      multiplayerConnected: sim.multiplayerConnected,
+      localPlayerName: sim.localPlayerName,
+      distanceFromCamp: Math.round(Math.hypot(sim.player.x, sim.player.z)),
+      activeChunksCount: sim.activeChunkKeys.length,
     });
   }
 
@@ -562,9 +869,17 @@ export function createForestHorrorEngine(
     if (sim.bestTimeSeconds !== null) {
       bestTime = bestTime === null ? sim.bestTimeSeconds : Math.min(bestTime, sim.bestTimeSeconds);
     }
+    const wasCreative = sim.creativeMode;
+    const savedRoom = sim.roomCode;
+    const savedName = sim.localPlayerName;
     const fresh = createInitialSimulationState(bestPages, bestTime, layout.colliders);
     Object.assign(sim, fresh);
+    sim.roomCode = savedRoom;
+    sim.localPlayerName = savedName;
     sim.phase = 'playing';
+    if (wasCreative) {
+      toggleSimCreativeMode(sim, true);
+    }
     darkState.adaptation = 0;
     darkState.darkDuration = 0;
     currentAdaptationPct = 0;
@@ -574,6 +889,7 @@ export function createForestHorrorEngine(
     virtualMoveX = 0;
     virtualMoveY = 0;
     touchSprint = false;
+    syncInfiniteChunkVisuals();
     syncStructuresVisuals();
     const sp = sim.player;
     currentCamPos.set(
@@ -588,6 +904,7 @@ export function createForestHorrorEngine(
     );
     syncBodyState('playing');
     audio.unlock();
+    mpClient.connect(sim.roomCode, serializeLocalToRemoteState(sim));
     renderer.domElement.focus();
     pushHud(true);
   }
@@ -617,6 +934,11 @@ export function createForestHorrorEngine(
     if (!e.repeat) {
       justPressedQueue.add(code);
       if (code === 'Escape' || code === 'KeyP') {
+        if (sim.activeComputerId) {
+          sim.activeComputerId = null;
+          pushHud(true);
+          return;
+        }
         if (sim.activeChestId) {
           sim.activeChestId = null;
           pushHud(true);
@@ -642,6 +964,14 @@ export function createForestHorrorEngine(
         pushHud(true);
       } else if (code === 'KeyB' && sim.phase === 'playing') {
         sim.player.buildMode = !sim.player.buildMode;
+        if (sim.player.buildMode && sim.player.selectedBuildRecipeId) {
+          const pose = getBuildPreviewPose(sim);
+          sim.buildPreviewValid = pose.valid;
+          sim.buildPreviewNearRiver = pose.nearRiver;
+        } else {
+          sim.buildPreviewValid = false;
+          sim.buildPreviewNearRiver = false;
+        }
         pushHud(true);
       } else if (code === 'KeyR' && (sim.phase === 'playing' || sim.phase === 'paused')) {
         resetSimulationToPlaying();
@@ -676,7 +1006,7 @@ export function createForestHorrorEngine(
   };
 
   const onMouseDown = (e: MouseEvent) => {
-    if (sim.phase !== 'playing') return;
+    if (sim.phase !== 'playing' || sim.activeComputerId || sim.activeChestId) return;
     audio.unlock();
     if (e.button === 2) {
       justPressedQueue.add('KeyF');
@@ -708,7 +1038,7 @@ export function createForestHorrorEngine(
   };
 
   const onMouseMove = (e: MouseEvent) => {
-    if (sim.phase !== 'playing') return;
+    if (sim.phase !== 'playing' || sim.activeComputerId || sim.activeChestId) return;
     const locked = document.pointerLockElement === renderer.domElement;
     if (locked || mouseDragging) {
       const dx = locked ? e.movementX : e.movementX || e.clientX - lastMouseX;
@@ -803,6 +1133,8 @@ export function createForestHorrorEngine(
   let lastTime = performance.now();
   let visualElapsed = 0;
   let emberAccumulator = 0;
+  let heartbeatAccumulator = 0;
+  let mpSyncAccumulator = 0;
 
   function handleSimEvents(simEvents: ReturnType<typeof stepSimulation>): void {
     for (const ev of simEvents) {
@@ -840,15 +1172,22 @@ export function createForestHorrorEngine(
         spawnParticleBurst(ev.x ?? 0, ev.y ?? 0.7, ev.z ?? 0, 10, 0.98, 0.82, 0.32, 2.5, 2.2, 0.55, 0.95);
       } else if (ev.type === 'place_structure') {
         audio.playBuild();
+        syncStructuresVisuals();
         spawnParticleBurst(ev.x ?? 0, ev.y ?? 0.5, ev.z ?? 0, 14, 0.6, 0.85, 0.55, 3.2, 2.4, 0.6, 1.0);
       } else if (ev.type === 'hunter_swing') {
         audio.playSwing();
       } else if (ev.type === 'animal_hit' || ev.type === 'animal_kill') {
         audio.playHurt();
         spawnParticleBurst(ev.x ?? 0, ev.y ?? 0.4, ev.z ?? 0, 14, 0.95, 0.2, 0.2, 3.2, 2.2, 0.55, 0.9);
-      } else if (ev.type === 'water_poison') {
+      } else if (ev.type === 'water_poison' || ev.type === 'heart_attack' || ev.type === 'blood_loss_death') {
         audio.playHurt();
-        spawnParticleBurst(ev.x ?? 0, ev.y ?? 0.8, ev.z ?? 0, 12, 0.55, 0.85, 0.15, 2.8, 1.8, 0.6, 1.0);
+        spawnParticleBurst(ev.x ?? 0, ev.y ?? 0.8, ev.z ?? 0, 14, 0.85, 0.15, 0.15, 3.2, 2.0, 0.65, 1.05);
+      } else if (ev.type === 'medical_use') {
+        if (ev.label === 'defibrillator') audio.playDefibrillator();
+        else audio.playMedicalUse();
+        spawnParticleBurst(ev.x ?? 0, ev.y ?? 1.0, ev.z ?? 0, 14, 0.25, 0.95, 0.65, 2.6, 2.2, 0.65, 1.0);
+      } else if (ev.type === 'heal_dart_fire') {
+        audio.playDartFire();
       } else if (ev.type === 'enemy_telegraph') {
         audio.playTelegraph();
       } else if (ev.type === 'enemy_freeze') {
@@ -869,21 +1208,23 @@ export function createForestHorrorEngine(
     const gl = renderer.getContext() as WebGL2RenderingContext;
     const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     if (!sync) {
-      frameId = window.setTimeout(cb, 80);
+      frameId = window.setTimeout(cb, 150);
       return;
     }
     gl.flush();
+    let polls = 0;
     const poll = () => {
       if (disposed) return;
+      polls++;
       const state = gl.getSyncParameter(sync, gl.SYNC_STATUS);
-      if (state === gl.UNSIGNALED) {
-        frameId = window.setTimeout(poll, 5);
+      if (state === gl.UNSIGNALED && polls < 12) {
+        frameId = window.setTimeout(poll, 10);
       } else {
         gl.deleteSync(sync);
-        frameId = window.setTimeout(cb, 80);
+        frameId = window.setTimeout(cb, 150);
       }
     };
-    frameId = window.setTimeout(poll, 5);
+    frameId = window.setTimeout(poll, 10);
   }
 
   function tick(): void {
@@ -894,23 +1235,42 @@ export function createForestHorrorEngine(
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
     visualElapsed += dt;
 
-    const input: InputState = {
-      forward: keysHeld.has('KeyW') || keysHeld.has('ArrowUp'),
-      backward: keysHeld.has('KeyS') || keysHeld.has('ArrowDown'),
-      left: keysHeld.has('KeyA'),
-      right: keysHeld.has('KeyD'),
-      moveX: virtualMoveX,
-      moveY: virtualMoveY,
-      sprint: keysHeld.has('ShiftLeft') || keysHeld.has('ShiftRight') || touchSprint,
-      jumpJustPressed: justPressedQueue.has('Space'),
-      jumpHeld: keysHeld.has('Space') || justPressedQueue.has('Space'),
-      flashlightJustPressed: justPressedQueue.has('KeyF'),
-      interactJustPressed: justPressedQueue.has('KeyE'),
-      attackJustPressed: justPressedQueue.has('KeyH'),
-      buildConfirmJustPressed: justPressedQueue.has('BuildConfirm'),
-      turnLeft: keysHeld.has('ArrowLeft') || keysHeld.has('KeyQ'),
-      turnRight: keysHeld.has('ArrowRight'),
-    };
+    const modalOpen = Boolean(sim.activeChestId || sim.activeComputerId);
+    const input: InputState = modalOpen
+      ? {
+          forward: false,
+          backward: false,
+          left: false,
+          right: false,
+          moveX: 0,
+          moveY: 0,
+          sprint: false,
+          jumpJustPressed: false,
+          jumpHeld: false,
+          flashlightJustPressed: false,
+          interactJustPressed: false,
+          attackJustPressed: false,
+          buildConfirmJustPressed: false,
+          turnLeft: false,
+          turnRight: false,
+        }
+      : {
+          forward: keysHeld.has('KeyW') || keysHeld.has('ArrowUp'),
+          backward: keysHeld.has('KeyS') || keysHeld.has('ArrowDown'),
+          left: keysHeld.has('KeyA'),
+          right: keysHeld.has('KeyD'),
+          moveX: virtualMoveX,
+          moveY: virtualMoveY,
+          sprint: keysHeld.has('ShiftLeft') || keysHeld.has('ShiftRight') || touchSprint,
+          jumpJustPressed: justPressedQueue.has('Space'),
+          jumpHeld: keysHeld.has('Space') || justPressedQueue.has('Space'),
+          flashlightJustPressed: justPressedQueue.has('KeyF'),
+          interactJustPressed: justPressedQueue.has('KeyE'),
+          attackJustPressed: justPressedQueue.has('KeyH'),
+          buildConfirmJustPressed: justPressedQueue.has('BuildConfirm'),
+          turnLeft: keysHeld.has('ArrowLeft') || keysHeld.has('KeyQ'),
+          turnRight: keysHeld.has('ArrowRight'),
+        };
     justPressedQueue.clear();
 
     const prevPhase = sim.phase;
@@ -920,6 +1280,26 @@ export function createForestHorrorEngine(
     }
 
     handleSimEvents(simEvents);
+    syncInfiniteChunkVisuals();
+
+    // Multiplayer State Broadcast (12Hz)
+    if (sim.phase === 'playing' && sim.multiplayerConnected) {
+      mpSyncAccumulator += dt;
+      if (mpSyncAccumulator >= 0.085) {
+        mpSyncAccumulator = 0;
+        mpClient.sendPlayerState(serializeLocalToRemoteState(sim));
+      }
+    }
+
+    // Elevated Heart BPM Pulse Audio Feedback
+    if (sim.phase === 'playing' && sim.player.heartBpm >= 132 && !sim.player.heartStopped && !sim.creativeMode) {
+      const interval = Math.max(0.28, 60 / sim.player.heartBpm);
+      heartbeatAccumulator += dt;
+      if (heartbeatAccumulator >= interval) {
+        heartbeatAccumulator = 0;
+        audio.playHeartbeatPulse(sim.player.heartBpm);
+      }
+    }
 
     // Day/Dusk/Night/Dawn Atmosphere + Realistic Scotopic Night Vision
     const atmo = computeDayNightAtmosphere(sim.timeOfDay);
@@ -976,13 +1356,13 @@ export function createForestHorrorEngine(
     moonLight.color.setHex(sim.weather === 'summer' ? 0xffd27d : atmo.sunColorHex);
     moonLight.intensity = atmo.sunIntensity + (sim.weather === 'summer' ? 0.45 : 0) + sim.lightningFlash * 3.2;
     moonLight.position.set(
-      Math.cos(atmo.sunAngleRad) * 34,
+      sim.player.x + Math.cos(atmo.sunAngleRad) * 34,
       Math.max(18, Math.sin(atmo.sunAngleRad) * 42 + 24),
-      -26,
+      sim.player.z - 26,
     );
     moonDisc.visible = atmo.sunStrength < 0.35;
 
-    // 3D Rain / Thunderstorm / Snow Particle Field around Player
+    // 3D Rain / Thunderstorm / Snow Particle Field
     const isRain = sim.weather === 'rain' || sim.weather === 'thunderstorm';
     const isSnow = sim.weather === 'snow';
     weatherMesh.visible = isRain || isSnow;
@@ -1004,9 +1384,7 @@ export function createForestHorrorEngine(
       weatherMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // River shimmer
     forest.riverWaterMat.emissiveIntensity = 0.35 + Math.sin(visualElapsed * 2.2) * 0.1;
-
     audio.updateAmbience(sim.staticIntensity, sim.phase !== 'playing', sim.weather, sim.timePhase === 'night');
 
     const flicker = 4.6 + Math.sin(visualElapsed * 11.3) * 0.7 + Math.cos(visualElapsed * 17.7) * 0.4;
@@ -1079,6 +1457,20 @@ export function createForestHorrorEngine(
     }
 
     syncStructuresVisuals();
+    syncRemoteTeammatesVisuals(visualElapsed);
+
+    for (let i = 0; i < dartPool.length; i++) {
+      const dm = dartPool[i];
+      const dart = sim.darts[i];
+      if (!dart) {
+        dm.visible = false;
+        continue;
+      }
+      dm.visible = true;
+      dm.position.set(dart.x, dart.y, dart.z);
+      dm.lookAt(dart.x + dart.vx, dart.y + dart.vy, dart.z + dart.vz);
+    }
+
     const p = sim.player;
     if (p.buildMode && p.selectedBuildRecipeId) {
       const rec = RECIPES_BY_ID.get(p.selectedBuildRecipeId);
@@ -1128,19 +1520,21 @@ export function createForestHorrorEngine(
           squashY: p.squashY,
           energy: p.energy,
           sanity: p.sanity,
-          passedOut: p.passedOutTimer > 0,
+          passedOut: p.passedOutTimer > 0 || p.downed,
+          leftLegTorn: p.bodyParts.leftLeg.torn,
+          leftLegProsthetic: p.bodyParts.leftLeg.prosthetic,
+          rightLegTorn: p.bodyParts.rightLeg.torn,
+          rightLegProsthetic: p.bodyParts.rightLeg.prosthetic,
         },
         dt,
       );
     }
 
-    // Animals (Bunnies, Foxes, Stags)
     for (const a of sim.animals) {
       const vis = animalVisuals.get(a.id);
       if (vis) updateAnimalVisual(vis, a, visualElapsed);
     }
 
-    // 50x Scarier Night Horrors
     const isNight = sim.timePhase === 'night';
     for (const e of sim.enemies) {
       const vis = enemyVisuals.get(e.id);
@@ -1207,7 +1601,7 @@ export function createForestHorrorEngine(
       camera.position.copy(currentCamPos);
       camera.lookAt(currentCamLook);
     } else if (firstPerson) {
-      const eyeHeight = p.passedOutTimer > 0 ? 0.42 : 1.68;
+      const eyeHeight = p.passedOutTimer > 0 || p.downed ? 0.42 : 1.68;
       _camPos.set(p.x, p.y + eyeHeight, p.z);
       const lookDist = 10;
       _camTarget.set(
@@ -1217,7 +1611,7 @@ export function createForestHorrorEngine(
       );
       camera.position.copy(_camPos);
       camera.lookAt(_camTarget);
-      if (p.passedOutTimer > 0) {
+      if (p.passedOutTimer > 0 || p.downed) {
         camera.rotation.z += 0.34;
       }
     } else {
@@ -1265,7 +1659,9 @@ export function createForestHorrorEngine(
       camera.rotation.z += (Math.random() - 0.5) * shake * 0.16;
     }
 
-    renderer.render(scene, camera);
+    if (!(isSoftwareGl && (modalOpen || sim.phase === 'paused'))) {
+      renderer.render(scene, camera);
+    }
     pushHud(false);
 
     if (isSoftwareGl) {
@@ -1304,11 +1700,18 @@ export function createForestHorrorEngine(
       resetSimulationToPlaying();
     },
     returnToTitle: () => {
+      const savedCreative = sim.creativeMode;
+      const savedRoom = sim.roomCode;
+      const savedName = sim.localPlayerName;
       const fresh = createInitialSimulationState(bestPages, bestTime, layout.colliders);
       Object.assign(sim, fresh);
+      sim.roomCode = savedRoom;
+      sim.localPlayerName = savedName;
+      if (savedCreative) toggleSimCreativeMode(sim, true);
       sim.phase = 'title';
       keysHeld.clear();
       justPressedQueue.clear();
+      syncInfiniteChunkVisuals();
       syncStructuresVisuals();
       syncBodyState('title');
       audio.updateAmbience(0, true);
@@ -1355,6 +1758,11 @@ export function createForestHorrorEngine(
     toggleQuality: () => {
       applyQualitySetting(quality === 'high' ? 'low' : 'high');
     },
+    toggleCreativeMode: () => {
+      audio.unlock();
+      toggleSimCreativeMode(sim);
+      pushHud(true);
+    },
     craftRecipe: (recipeId: string) => {
       audio.unlock();
       const res = craftItem(sim, recipeId);
@@ -1364,7 +1772,30 @@ export function createForestHorrorEngine(
     useOrEquipItem: (recipeId: string) => {
       audio.unlock();
       useOrEquipCraftedItem(sim, recipeId);
+      if (sim.player.buildMode && sim.player.selectedBuildRecipeId) {
+        const pose = getBuildPreviewPose(sim);
+        sim.buildPreviewValid = pose.valid;
+        sim.buildPreviewNearRiver = pose.nearRiver;
+      } else {
+        sim.buildPreviewValid = false;
+        sim.buildPreviewNearRiver = false;
+      }
       pushHud(true);
+    },
+    useMedicalTool: (toolId: MedicalToolId, partId?: BodyPartId, targetRemoteId = 'self') => {
+      audio.unlock();
+      const res = simUseMedicalTool(sim, toolId, partId, targetRemoteId);
+      handleSimEvents(res.events);
+      if (res.forwardedAction && sim.multiplayerConnected) {
+        mpClient.sendMedicalAction(
+          res.forwardedAction.toolId,
+          res.forwardedAction.targetId,
+          sim.localPlayerName,
+          res.forwardedAction.partId,
+        );
+      }
+      pushHud(true);
+      return { ok: res.ok, message: res.message };
     },
     toggleBuildMode: (recipeId?: string) => {
       if (recipeId) {
@@ -1375,7 +1806,13 @@ export function createForestHorrorEngine(
       }
       if (!sim.player.buildMode) {
         sim.activePrompt = null;
+        sim.buildPreviewValid = false;
+        sim.buildPreviewNearRiver = false;
         buildPreview.visible = false;
+      } else if (sim.player.selectedBuildRecipeId) {
+        const pose = getBuildPreviewPose(sim);
+        sim.buildPreviewValid = pose.valid;
+        sim.buildPreviewNearRiver = pose.nearRiver;
       }
       if (isSoftwareGl) renderer.render(scene, camera);
       pushHud(true);
@@ -1384,6 +1821,9 @@ export function createForestHorrorEngine(
       audio.unlock();
       const res = placeStructure(sim);
       handleSimEvents(res.events);
+      if (res.ok && res.structure && sim.multiplayerConnected) {
+        mpClient.sendStructure(res.structure);
+      }
       syncStructuresVisuals();
       if (!sim.player.buildMode) {
         sim.activePrompt = null;
@@ -1396,14 +1836,29 @@ export function createForestHorrorEngine(
       sim.activeChestId = null;
       pushHud(true);
     },
+    closeComputer: () => {
+      sim.activeComputerId = null;
+      pushHud(true);
+    },
     transferChest: (chestId: string, itemKey: string, dir: 'deposit' | 'withdraw', amount = 1) => {
       transferChestItem(sim, chestId, itemKey, dir, amount);
+      pushHud(true);
+    },
+    joinRoom: (roomCode: string, playerName?: string) => {
+      const cleanedCode = roomCode.trim().toUpperCase() || 'FOREST-1';
+      sim.roomCode = cleanedCode;
+      if (playerName && playerName.trim()) {
+        sim.localPlayerName = playerName.trim().slice(0, 18);
+      }
+      mpClient.connect(cleanedCode, serializeLocalToRemoteState(sim));
+      setToast(sim, `🌐 JOINING CO-OP ROOM: ${cleanedCode}`);
       pushHud(true);
     },
     dispose: () => {
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      mpClient.dispose();
       resizeObserver.disconnect();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);

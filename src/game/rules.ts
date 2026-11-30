@@ -1,10 +1,15 @@
 import { MATERIALS_BY_CATEGORY, MATERIALS_CATALOG } from './catalogMaterials';
-import { RECIPES_BY_ID } from './catalogRecipes';
+import { RECIPES_BY_ID, RECIPES_CATALOG } from './catalogRecipes';
+import { generateInfiniteChunk, getDesiredOuterChunkCoords } from './chunkGenerator';
 import type {
+  BodyPartId,
+  BodyPartState,
   BuiltStructure,
   CircleCollider,
   EnemyState,
   InputState,
+  MedicalToolId,
+  RemotePlayerState,
   SimEvent,
   SimulationState,
   TimePhase,
@@ -14,7 +19,6 @@ import {
   EXTRACTION_GATE,
   INITIAL_PAGES,
   INITIAL_PICKUPS,
-  PLAYABLE_RADIUS,
   SPAWN_POINT,
   distToRiver,
   generateInitialAnimals,
@@ -34,7 +38,20 @@ export const COYOTE_TIME = 0.1;
 export const JUMP_BUFFER_TIME = 0.12;
 export const FLASHLIGHT_RANGE = 25;
 export const FLASHLIGHT_CONE_COS = 0.84;
-export const MAX_ATTACK_TOKENS = 2;
+export const MAX_ATTACK_TOKENS = 1;
+export const CAMPFIRE_SAFE_RADIUS = 14.0;
+export const NIGHT_WEATHER_CHANCE = 1 / 150;
+
+export function createInitialBodyParts(): Record<BodyPartId, BodyPartState> {
+  return {
+    head: { id: 'head', label: 'Skull / Head', hp: 100, bleeding: false, broken: false, torn: false, prosthetic: false },
+    torso: { id: 'torso', label: 'Ribcage / Torso', hp: 100, bleeding: false, broken: false, torn: false, prosthetic: false },
+    leftArm: { id: 'leftArm', label: 'Left Arm', hp: 100, bleeding: false, broken: false, torn: false, prosthetic: false },
+    rightArm: { id: 'rightArm', label: 'Right Arm', hp: 100, bleeding: false, broken: false, torn: false, prosthetic: false },
+    leftLeg: { id: 'leftLeg', label: 'Left Leg', hp: 100, bleeding: false, broken: false, torn: false, prosthetic: false },
+    rightLeg: { id: 'rightLeg', label: 'Right Leg', hp: 100, bleeding: false, broken: false, torn: false, prosthetic: false },
+  };
+}
 
 export function getTimePhase(hour: number): TimePhase {
   const h = ((hour % 24) + 24) % 24;
@@ -59,33 +76,40 @@ export function createInitialSimulationState(
   const colliders = collidersOverride ? [...collidersOverride] : [...generateWorldLayout().colliders];
   const spawnY = groundHeightAt(SPAWN_POINT.x, SPAWN_POINT.z);
 
-  // Starter backpack materials so player can test crafting/building right at camp, while foraging 300 materials outdoors
   const starterInventory: Record<string, number> = {
     [MATERIALS_BY_CATEGORY.wood[0].id]: 6,
     [MATERIALS_BY_CATEGORY.wood[1].id]: 3,
     [MATERIALS_BY_CATEGORY.stone[0].id]: 4,
-    [MATERIALS_BY_CATEGORY.metal[0].id]: 2,
+    [MATERIALS_BY_CATEGORY.metal[0].id]: 3,
     [MATERIALS_BY_CATEGORY.botanical[0].id]: 3,
     [MATERIALS_BY_CATEGORY.botanical[1].id]: 2,
     [MATERIALS_BY_CATEGORY.water[0].id]: 2,
-    [MATERIALS_BY_CATEGORY.fabric[0].id]: 2,
+    [MATERIALS_BY_CATEGORY.fabric[0].id]: 3,
+    [MATERIALS_BY_CATEGORY.tech[0].id]: 2,
   };
 
+  // Provide 1 Bandage + 1 Splint starter first-aid kit; all 9 medical tools & Chrome PC craftable in workbench
+  const starterCrafted: Record<string, number> = {
+    rec_med_bandage: 2,
+    rec_med_splint: 1,
+  };
+
+  // Enemies start deep in the outer pines away from camp clearing so players aren't swarmed on load
   const enemies: EnemyState[] = [
     {
       id: 'enemy-watcher',
       kind: 'watcher',
       name: 'Guest_666 (The Watcher)',
-      x: -16,
-      y: groundHeightAt(-16, -38),
-      z: -38,
-      yaw: 0,
+      x: -44,
+      y: groundHeightAt(-44, -50),
+      z: -50,
+      yaw: 0.4,
       vx: 0,
       vz: 0,
       state: 'stalk',
       stateTimer: 0,
       beamExposure: 0,
-      attackCooldown: 0,
+      attackCooldown: 3.0,
       patrolIndex: 0,
       orbitAngle: 0,
       orbitDir: 1,
@@ -98,16 +122,16 @@ export function createInitialSimulationState(
       id: 'enemy-crawler',
       kind: 'crawler',
       name: 'Timber Hound',
-      x: 34,
-      y: groundHeightAt(34, -8),
-      z: -8,
+      x: 48,
+      y: groundHeightAt(48, -32),
+      z: -32,
       yaw: -Math.PI / 2,
       vx: 0,
       vz: 0,
       state: 'patrol',
       stateTimer: 0,
       beamExposure: 0,
-      attackCooldown: 0,
+      attackCooldown: 3.5,
       patrolIndex: 0,
       orbitAngle: 0,
       orbitDir: 1,
@@ -120,16 +144,16 @@ export function createInitialSimulationState(
       id: 'enemy-wisp',
       kind: 'wisp',
       name: 'Lost Noob Specter',
-      x: -26,
-      y: groundHeightAt(-26, 20) + 1.1,
-      z: 20,
+      x: -46,
+      y: groundHeightAt(-46, 38) + 1.1,
+      z: 38,
       yaw: 0.6,
       vx: 0,
       vz: 0,
-      state: 'orbit',
-      stateTimer: 2.2,
+      state: 'patrol',
+      stateTimer: 3.0,
       beamExposure: 0,
-      attackCooldown: 3.5,
+      attackCooldown: 5.5,
       patrolIndex: 0,
       orbitAngle: 2.1,
       orbitDir: 1,
@@ -140,17 +164,18 @@ export function createInitialSimulationState(
     },
   ];
 
-  const startHour = 19.2; // Dramatic late dusk transitioning quickly into haunted night!
+  const startHour = 19.0; // Late dusk moving into nightfall — always starts CLEAR
 
   return {
     phase: 'title',
     outcome: 'none',
+    deathReason: null,
     elapsedTime: 0,
     timeOfDay: startHour,
     dayCount: 1,
     timePhase: getTimePhase(startHour),
-    weather: 'rain',
-    weatherTimer: 42,
+    weather: 'clear',
+    weatherTimer: 0,
     lightningFlash: 0,
     hitstopTimer: 0,
     defeatDelayTimer: 0,
@@ -158,7 +183,7 @@ export function createInitialSimulationState(
     pagesCollected: 0,
     totalPages: INITIAL_PAGES.length,
     gateUnlocked: false,
-    nearestThreatDist: 99,
+    nearestThreatDist: 56,
     staticIntensity: 0,
     activePrompt: null,
     lastCollectedTitle: null,
@@ -170,8 +195,9 @@ export function createInitialSimulationState(
     damageTaken: 0,
     passoutCount: 0,
     bunniesKilled: 0,
+    creativeMode: false,
     inventory: starterInventory,
-    craftedCounts: {},
+    craftedCounts: starterCrafted,
     player: {
       x: SPAWN_POINT.x,
       y: spawnY,
@@ -214,6 +240,13 @@ export function createInitialSimulationState(
       selectedBuildRecipeId: null,
       frostbite: 0,
       nearHeatSource: true,
+      creativeMode: false,
+      heartBpm: 72,
+      cardiacOverloadTimer: 0,
+      heartStopped: false,
+      bloodPct: 100,
+      downed: false,
+      bodyParts: createInitialBodyParts(),
     },
     pages: INITIAL_PAGES.map((p) => ({ ...p, collected: false })),
     pickups: INITIAL_PICKUPS.map((pk) => ({
@@ -224,7 +257,15 @@ export function createInitialSimulationState(
     resourceNodes: generateInitialResourceNodes(),
     animals: generateInitialAnimals(),
     structures: [],
+    darts: [],
+    remotePlayers: [],
+    roomCode: 'FOREST-1',
+    multiplayerConnected: false,
+    localPlayerId: `p-${Math.random().toString(36).slice(2, 9)}`,
+    localPlayerName: 'poolBidd',
     activeChestId: null,
+    activeComputerId: null,
+    activeChunkKeys: [],
     buildPreviewValid: false,
     buildPreviewNearRiver: false,
     enemies,
@@ -245,6 +286,7 @@ export function lerpAngle(current: number, target: number, t: number): number {
   return current + diff * t;
 }
 
+/** Infinite world collider resolution (no boundary wall clamping!) */
 export function resolveCircleCollisions(
   x: number,
   z: number,
@@ -272,16 +314,45 @@ export function resolveCircleCollisions(
         }
       }
     }
-
-    const r = Math.hypot(nx, nz);
-    const maxR = PLAYABLE_RADIUS - 1.5;
-    if (r > maxR) {
-      nx = (nx / r) * maxR;
-      nz = (nz / r) * maxR;
-    }
   }
 
   return { x: nx, z: nz };
+}
+
+export function syncInfiniteChunksInState(state: SimulationState): {
+  loadedKeys: string[];
+  unloadedKeys: string[];
+} {
+  const distFromOrigin = Math.hypot(state.player.x, state.player.z);
+  if (distFromOrigin < 38 && state.activeChunkKeys.length === 0) {
+    return { loadedKeys: [], unloadedKeys: [] };
+  }
+
+  const desired = getDesiredOuterChunkCoords(state.player.x, state.player.z);
+  const desiredSet = new Set(desired.map((d) => d.key));
+  const existingSet = new Set(state.activeChunkKeys);
+
+  const unloadedKeys = state.activeChunkKeys.filter((k) => !desiredSet.has(k));
+  if (unloadedKeys.length > 0) {
+    const unloadPrefixes = unloadedKeys.map((k) => `chunk-${k}-`);
+    const matchesUnload = (id: string) => unloadPrefixes.some((p) => id.startsWith(p));
+    state.colliders = state.colliders.filter((c) => !matchesUnload(c.id));
+    state.resourceNodes = state.resourceNodes.filter((n) => !matchesUnload(n.id));
+    state.animals = state.animals.filter((a) => !matchesUnload(a.id));
+  }
+
+  const loadedKeys: string[] = [];
+  for (const item of desired) {
+    if (existingSet.has(item.key)) continue;
+    const chunk = generateInfiniteChunk(item.cx, item.cz);
+    state.colliders.push(...chunk.colliders);
+    state.resourceNodes.push(...chunk.resourceNodes);
+    state.animals.push(...chunk.animals);
+    loadedKeys.push(item.key);
+  }
+
+  state.activeChunkKeys = desired.map((d) => d.key);
+  return { loadedKeys, unloadedKeys };
 }
 
 export function isPointInFlashlightBeam(
@@ -313,9 +384,47 @@ export function addMaterial(state: SimulationState, materialId: string, amount =
   state.inventory[materialId] = (state.inventory[materialId] ?? 0) + amount;
 }
 
+export function toggleCreativeMode(state: SimulationState, forceState?: boolean): boolean {
+  const next = forceState ?? !state.creativeMode;
+  state.creativeMode = next;
+  state.player.creativeMode = next;
+
+  if (next) {
+    for (const mat of MATERIALS_CATALOG) {
+      state.inventory[mat.id] = Math.max(999, state.inventory[mat.id] ?? 0);
+    }
+    for (const rec of RECIPES_CATALOG) {
+      state.craftedCounts[rec.id] = Math.max(99, state.craftedCounts[rec.id] ?? 0);
+    }
+    const p = state.player;
+    p.hp = p.maxHp;
+    p.stamina = p.maxStamina;
+    p.staminaExhausted = false;
+    p.hunger = 100;
+    p.thirst = 100;
+    p.sanity = 100;
+    p.energy = 100;
+    p.battery = p.maxBattery;
+    p.frostbite = 0;
+    p.bloodPct = 100;
+    p.heartBpm = 68;
+    p.heartStopped = false;
+    p.cardiacOverloadTimer = 0;
+    p.downed = false;
+    p.passedOutTimer = 0;
+    p.passoutReason = null;
+    p.bodyParts = createInitialBodyParts();
+    setToast(state, '✨ CREATIVE MODE: ON — INVINCIBLE & ALL 800 MATERIALS/ITEMS UNLOCKED!');
+  } else {
+    setToast(state, '🌲 SURVIVAL MODE RESTORED — MORTAL NEEDS & TRAUMA ACTIVE');
+  }
+  return next;
+}
+
 export function canCraftRecipe(state: SimulationState, recipeId: string): boolean {
   const rec = RECIPES_BY_ID.get(recipeId);
   if (!rec) return false;
+  if (state.creativeMode) return true;
   for (const ing of rec.ingredients) {
     if ((state.inventory[ing.materialId] ?? 0) < ing.count) {
       return false;
@@ -334,8 +443,10 @@ export function craftItem(
     return { ok: false, message: 'Missing required materials', events: [] };
   }
 
-  for (const ing of rec.ingredients) {
-    state.inventory[ing.materialId] = Math.max(0, (state.inventory[ing.materialId] ?? 0) - ing.count);
+  if (!state.creativeMode) {
+    for (const ing of rec.ingredients) {
+      state.inventory[ing.materialId] = Math.max(0, (state.inventory[ing.materialId] ?? 0) - ing.count);
+    }
   }
 
   state.craftedCounts[recipeId] = (state.craftedCounts[recipeId] ?? 0) + 1;
@@ -349,7 +460,6 @@ export function craftItem(
     },
   ];
 
-  // Auto-equip weapon or auto-select placeable for instant fluid UX
   if (rec.category === 'weapon' && rec.weaponDamage) {
     state.player.equippedWeaponId = rec.id;
     state.player.equippedWeaponDamage = rec.weaponDamage;
@@ -373,7 +483,12 @@ export function useOrEquipCraftedItem(
   const rec = RECIPES_BY_ID.get(recipeId);
   if (!rec) return { ok: false, message: 'Unknown item' };
   const owned = state.craftedCounts[recipeId] ?? 0;
-  if (owned <= 0) return { ok: false, message: 'None crafted' };
+  if (owned <= 0 && !state.creativeMode) return { ok: false, message: 'None crafted' };
+
+  if (rec.medicalTool) {
+    const res = useMedicalTool(state, rec.medicalTool, undefined, 'self');
+    return { ok: res.ok, message: res.message };
+  }
 
   if (rec.category === 'weapon' && rec.weaponDamage) {
     state.player.equippedWeaponId = rec.id;
@@ -391,8 +506,9 @@ export function useOrEquipCraftedItem(
     return { ok: true, message: `Selected ${rec.name} for placement` };
   }
 
-  // Consume food / gear / tool
-  state.craftedCounts[recipeId] = owned - 1;
+  if (!state.creativeMode) {
+    state.craftedCounts[recipeId] = Math.max(0, owned - 1);
+  }
   const p = state.player;
   if (rec.healHp) p.hp = Math.min(p.maxHp, p.hp + rec.healHp);
   if (rec.restoreHunger) p.hunger = Math.min(100, p.hunger + rec.restoreHunger);
@@ -403,6 +519,365 @@ export function useOrEquipCraftedItem(
   if (rec.speedBoostSec) p.speedBoostTimer = Math.max(p.speedBoostTimer, rec.speedBoostSec);
   setToast(state, `USED: ${rec.name.toUpperCase()}`);
   return { ok: true, message: `Used ${rec.name}` };
+}
+
+// --- 9 Medical Tools with IRL Self-Use vs Teammate Rules ---
+export function useMedicalTool(
+  state: SimulationState,
+  toolId: MedicalToolId,
+  partId?: BodyPartId,
+  targetRemoteId = 'self',
+): {
+  ok: boolean;
+  message: string;
+  events: SimEvent[];
+  forwardedAction?: { toolId: MedicalToolId; targetId: string; partId?: BodyPartId };
+} {
+  const recipeId = `rec_med_${toolId}`;
+  const owned = state.craftedCounts[recipeId] ?? 0;
+  if (owned <= 0 && !state.creativeMode) {
+    const msg = `NEED ${toolId.replace('_', ' ').toUpperCase()} — CRAFT IT IN WORKBENCH [C]`;
+    setToast(state, msg);
+    return { ok: false, message: msg, events: [] };
+  }
+
+  const p = state.player;
+  const events: SimEvent[] = [];
+  const isSelf = !targetRemoteId || targetRemoteId === 'self' || targetRemoteId === state.localPlayerId;
+
+  // Ranged Heal Dart can be fired in world even in solo!
+  if (toolId === 'heal_dart') {
+    if (isSelf && state.remotePlayers.length === 0) {
+      // Allow firing forward for testing/hunting teammates, or warn if intended on self
+      const fx = -Math.sin(p.yaw) * Math.cos(p.pitch);
+      const fy = Math.sin(p.pitch);
+      const fz = -Math.cos(p.yaw) * Math.cos(p.pitch);
+      if (!state.creativeMode) state.craftedCounts[recipeId] = Math.max(0, owned - 1);
+      state.darts.push({
+        id: `dart-${Date.now().toString(36)}-${state.darts.length}`,
+        x: p.x - Math.sin(p.yaw) * 0.6,
+        y: p.y + 1.35,
+        z: p.z - Math.cos(p.yaw) * 0.6,
+        vx: fx * 26,
+        vy: fy * 26 + 1.1,
+        vz: fz * 26,
+        life: 1.8,
+        senderId: state.localPlayerId,
+      });
+      events.push({ type: 'heal_dart_fire', x: p.x, y: p.y + 1.3, z: p.z });
+      setToast(state, '💉 FIRED HEAL DART (FOR TEAMMATES — CANNOT SHOOT YOURSELF IRL)');
+      return { ok: true, message: 'Fired Heal Dart forward', events };
+    }
+    if (isSelf) {
+      const msg = 'HEAL DART IS FOR RANGED TEAMMATE HEALING (NOT SELF IRL)';
+      setToast(state, msg);
+      return { ok: false, message: msg, events: [] };
+    }
+    // Fire dart towards selected teammate or forward
+    const fx = -Math.sin(p.yaw) * Math.cos(p.pitch);
+    const fy = Math.sin(p.pitch);
+    const fz = -Math.cos(p.yaw) * Math.cos(p.pitch);
+    if (!state.creativeMode) state.craftedCounts[recipeId] = Math.max(0, owned - 1);
+    state.darts.push({
+      id: `dart-${Date.now().toString(36)}-${state.darts.length}`,
+      x: p.x - Math.sin(p.yaw) * 0.6,
+      y: p.y + 1.35,
+      z: p.z - Math.cos(p.yaw) * 0.6,
+      vx: fx * 26,
+      vy: fy * 26 + 1.1,
+      vz: fz * 26,
+      life: 1.8,
+      senderId: state.localPlayerId,
+    });
+    events.push({ type: 'heal_dart_fire', x: p.x, y: p.y + 1.3, z: p.z });
+    setToast(state, '💉 FIRED RANGED HEAL DART!');
+    return {
+      ok: true,
+      message: 'Fired Heal Dart at teammate',
+      events,
+      forwardedAction: { toolId, targetId: targetRemoteId, partId },
+    };
+  }
+
+  // Enforce IRL Self-Use Restrictions
+  if (isSelf) {
+    if (toolId === 'defibrillator') {
+      const msg = '⚡ CANNOT USE DEFIBRILLATOR ON YOURSELF IRL (TEAMMATE REVIVE ONLY)';
+      setToast(state, msg);
+      return { ok: false, message: msg, events: [] };
+    }
+    if (toolId === 'adrenaline') {
+      const msg = '💉 ADRENALINE REVIVAL REQUIRES A TEAMMATE WHEN KNOCKED OUT (CO-OP ONLY)';
+      setToast(state, msg);
+      return { ok: false, message: msg, events: [] };
+    }
+    if (toolId === 'stitch_kit') {
+      const msg = '🧵 STITCH KIT REQUIRES ANOTHER PLAYER CLOSE BY TO REATTACH TORN PARTS IRL';
+      setToast(state, msg);
+      return { ok: false, message: msg, events: [] };
+    }
+
+    // Apply self-usable medical tools!
+    if (toolId === 'bandage') {
+      const chosen =
+        (partId && p.bodyParts[partId]?.bleeding ? p.bodyParts[partId] : null) ??
+        Object.values(p.bodyParts).find((bp) => bp.bleeding) ??
+        (partId ? p.bodyParts[partId] : null);
+      if (!chosen || (!chosen.bleeding && chosen.hp >= 95)) {
+        const msg = 'NO ACTIVE BLEEDING TO BANDAGE';
+        setToast(state, msg);
+        return { ok: false, message: msg, events: [] };
+      }
+      if (!state.creativeMode) state.craftedCounts[recipeId] = Math.max(0, owned - 1);
+      chosen.bleeding = false;
+      chosen.hp = Math.min(100, chosen.hp + 15);
+      events.push({ type: 'medical_use', x: p.x, y: p.y + 1, z: p.z, label: 'Bandage' });
+      setToast(state, `🩹 BANDAGED ${chosen.label.toUpperCase()} — BLEEDING STOPPED`);
+      return { ok: true, message: `Bandaged ${chosen.label}`, events };
+    }
+
+    if (toolId === 'splint') {
+      const limbs: BodyPartId[] = ['leftArm', 'rightArm', 'leftLeg', 'rightLeg'];
+      const chosen =
+        partId && limbs.includes(partId) && p.bodyParts[partId].broken
+          ? p.bodyParts[partId]
+          : limbs.map((id) => p.bodyParts[id]).find((bp) => bp.broken);
+      if (!chosen) {
+        const msg = 'NO BROKEN ARM OR LEG TO SPLINT';
+        setToast(state, msg);
+        return { ok: false, message: msg, events: [] };
+      }
+      if (!state.creativeMode) state.craftedCounts[recipeId] = Math.max(0, owned - 1);
+      chosen.broken = false;
+      chosen.hp = Math.min(100, chosen.hp + 20);
+      events.push({ type: 'medical_use', x: p.x, y: p.y + 1, z: p.z, label: 'Splint' });
+      setToast(state, `🦴 SPLINTED ${chosen.label.toUpperCase()} — BONE STABILIZED`);
+      return { ok: true, message: `Splinted ${chosen.label}`, events };
+    }
+
+    if (toolId === 'blood_bag') {
+      if (p.bloodPct >= 99) {
+        const msg = 'BLOOD VOLUME ALREADY AT 100%';
+        setToast(state, msg);
+        return { ok: false, message: msg, events: [] };
+      }
+      if (!state.creativeMode) state.craftedCounts[recipeId] = Math.max(0, owned - 1);
+      p.bloodPct = Math.min(100, p.bloodPct + 38);
+      events.push({ type: 'medical_use', x: p.x, y: p.y + 1, z: p.z, label: 'Blood Bag' });
+      setToast(state, `🩸 TRANSFUSED BLOOD BAG — BLOOD NOW ${Math.round(p.bloodPct)}%`);
+      return { ok: true, message: `Blood restored to ${Math.round(p.bloodPct)}%`, events };
+    }
+
+    if (toolId === 'medkit') {
+      if (!state.creativeMode) state.craftedCounts[recipeId] = Math.max(0, owned - 1);
+      p.hp = Math.min(p.maxHp, p.hp + 2);
+      p.bloodPct = Math.min(100, p.bloodPct + 22);
+      for (const bp of Object.values(p.bodyParts)) {
+        if (!bp.torn) {
+          bp.bleeding = false;
+          bp.hp = Math.min(100, bp.hp + 28);
+        }
+      }
+      events.push({ type: 'medical_use', x: p.x, y: p.y + 1, z: p.z, label: 'Medkit' });
+      setToast(state, '🧰 MEDKIT APPLIED — +2 HP, +22% BLOOD, BLEEDS SEALED');
+      return { ok: true, message: 'Medkit applied', events };
+    }
+
+    if (toolId === 'prosthetic_leg') {
+      if (p.bloodPct < 50) {
+        const msg = 'NEED >= 50% BLOOD BEFORE ATTACHING PROSTHETIC LEG (USE BLOOD BAG FIRST)';
+        setToast(state, msg);
+        return { ok: false, message: msg, events: [] };
+      }
+      const legs: BodyPartId[] = ['leftLeg', 'rightLeg'];
+      const chosen =
+        partId && legs.includes(partId) && p.bodyParts[partId].torn
+          ? p.bodyParts[partId]
+          : legs.map((id) => p.bodyParts[id]).find((bp) => bp.torn);
+      if (!chosen) {
+        const msg = 'NO MISSING/TORN LEG TO REPLACE WITH PROSTHETIC';
+        setToast(state, msg);
+        return { ok: false, message: msg, events: [] };
+      }
+      if (!state.creativeMode) state.craftedCounts[recipeId] = Math.max(0, owned - 1);
+      chosen.torn = false;
+      chosen.broken = false;
+      chosen.bleeding = false;
+      chosen.prosthetic = true;
+      chosen.hp = 85;
+      events.push({ type: 'medical_use', x: p.x, y: p.y + 1, z: p.z, label: 'Prosthetic Leg' });
+      setToast(state, `🦿 FITTED PROSTHETIC ON ${chosen.label.toUpperCase()} — MOBILITY RESTORED!`);
+      return { ok: true, message: `Fitted prosthetic on ${chosen.label}`, events };
+    }
+  }
+
+  // Co-op Target Remote Teammate
+  const peer = state.remotePlayers.find((rp) => rp.id === targetRemoteId);
+  if (!peer) {
+    const msg = 'TEAMMATE NOT FOUND IN ROOM';
+    setToast(state, msg);
+    return { ok: false, message: msg, events: [] };
+  }
+
+  const dist = Math.hypot(peer.x - p.x, peer.z - p.z);
+  if (dist > 3.5) {
+    const msg = `MOVE CLOSER TO ${peer.name.toUpperCase()} (${dist.toFixed(1)}M / MAX 3.5M)`;
+    setToast(state, msg);
+    return { ok: false, message: msg, events: [] };
+  }
+
+  if (toolId === 'adrenaline' && peer.bloodPct < 45) {
+    const msg = `GIVE ${peer.name.toUpperCase()} A BLOOD BAG FIRST (${Math.round(peer.bloodPct)}% < 45%)`;
+    setToast(state, msg);
+    return { ok: false, message: msg, events: [] };
+  }
+  if (toolId === 'prosthetic_leg' && peer.bloodPct < 50) {
+    const msg = `TEAMMATE NEEDS >= 50% BLOOD BEFORE PROSTHETIC ATTACHMENT`;
+    setToast(state, msg);
+    return { ok: false, message: msg, events: [] };
+  }
+
+  if (!state.creativeMode) state.craftedCounts[recipeId] = Math.max(0, owned - 1);
+  events.push({
+    type: 'medical_use',
+    x: peer.x,
+    y: peer.y + 1,
+    z: peer.z,
+    label: toolId,
+  });
+  setToast(state, `🩺 USED ${toolId.replace('_', ' ').toUpperCase()} ON ${peer.name.toUpperCase()}`);
+  return {
+    ok: true,
+    message: `Applied ${toolId} to ${peer.name}`,
+    events,
+    forwardedAction: { toolId, targetId: peer.id, partId },
+  };
+}
+
+export function applyIncomingMedicalAction(
+  state: SimulationState,
+  toolId: MedicalToolId,
+  fromName: string,
+  partId?: BodyPartId,
+): SimEvent[] {
+  const p = state.player;
+  const events: SimEvent[] = [];
+
+  if (toolId === 'bandage') {
+    const bp = (partId && p.bodyParts[partId]?.bleeding ? p.bodyParts[partId] : null) ??
+      Object.values(p.bodyParts).find((b) => b.bleeding);
+    if (bp) {
+      bp.bleeding = false;
+      bp.hp = Math.min(100, bp.hp + 15);
+    }
+    setToast(state, `🩹 ${fromName.toUpperCase()} BANDAGED YOUR WOUNDS`);
+  } else if (toolId === 'splint') {
+    const limbs: BodyPartId[] = ['leftArm', 'rightArm', 'leftLeg', 'rightLeg'];
+    const bp =
+      (partId && limbs.includes(partId) ? p.bodyParts[partId] : null) ??
+      limbs.map((id) => p.bodyParts[id]).find((b) => b.broken);
+    if (bp) {
+      bp.broken = false;
+      bp.hp = Math.min(100, bp.hp + 20);
+    }
+    setToast(state, `🦴 ${fromName.toUpperCase()} SPLINTED YOUR FRACTURE`);
+  } else if (toolId === 'blood_bag') {
+    p.bloodPct = Math.min(100, p.bloodPct + 42);
+    setToast(state, `🩸 ${fromName.toUpperCase()} GAVE YOU A BLOOD BAG (${Math.round(p.bloodPct)}%)`);
+  } else if (toolId === 'defibrillator') {
+    p.heartStopped = false;
+    p.heartBpm = 78;
+    p.cardiacOverloadTimer = 0;
+    p.downed = false;
+    p.hp = Math.max(2, p.hp);
+    p.bloodPct = Math.max(30, p.bloodPct);
+    setToast(state, `⚡ ${fromName.toUpperCase()} RESTARTED YOUR HEART WITH DEFIBRILLATOR!`);
+  } else if (toolId === 'heal_dart') {
+    p.hp = Math.min(p.maxHp, p.hp + 2);
+    p.bloodPct = Math.min(100, p.bloodPct + 18);
+    setToast(state, `💉 HIT BY ${fromName.toUpperCase()}'S HEAL DART (+2 HP, +18% BLOOD)`);
+  } else if (toolId === 'adrenaline') {
+    if (p.bloodPct >= 45) {
+      p.passedOutTimer = 0;
+      p.downed = false;
+      p.energy = Math.max(65, p.energy);
+      p.hp = Math.max(2, p.hp);
+      p.heartBpm = 112;
+      setToast(state, `💉 ${fromName.toUpperCase()} REVIVED YOU WITH ADRENALINE!`);
+    }
+  } else if (toolId === 'medkit') {
+    p.hp = Math.min(p.maxHp, p.hp + 3);
+    p.bloodPct = Math.min(100, p.bloodPct + 25);
+    p.downed = false;
+    for (const bp of Object.values(p.bodyParts)) {
+      if (!bp.torn) {
+        bp.bleeding = false;
+        bp.hp = Math.min(100, bp.hp + 30);
+      }
+    }
+    setToast(state, `🧰 ${fromName.toUpperCase()} TREATED YOU WITH A MEDKIT!`);
+  } else if (toolId === 'stitch_kit') {
+    const bp =
+      (partId && p.bodyParts[partId]?.torn ? p.bodyParts[partId] : null) ??
+      Object.values(p.bodyParts).find((b) => b.torn);
+    if (bp) {
+      bp.torn = false;
+      bp.bleeding = false;
+      bp.broken = false;
+      bp.hp = 68;
+    }
+    setToast(state, `🧵 ${fromName.toUpperCase()} STITCHED YOUR TORN BODY PART BACK!`);
+  } else if (toolId === 'prosthetic_leg') {
+    if (p.bloodPct >= 50) {
+      const legs: BodyPartId[] = ['leftLeg', 'rightLeg'];
+      const bp =
+        (partId && legs.includes(partId) && p.bodyParts[partId].torn ? p.bodyParts[partId] : null) ??
+        legs.map((id) => p.bodyParts[id]).find((b) => b.torn);
+      if (bp) {
+        bp.torn = false;
+        bp.broken = false;
+        bp.bleeding = false;
+        bp.prosthetic = true;
+        bp.hp = 85;
+      }
+      setToast(state, `🦿 ${fromName.toUpperCase()} ATTACHED YOUR PROSTHETIC LEG!`);
+    }
+  }
+
+  events.push({ type: 'medical_use', x: p.x, y: p.y + 1, z: p.z, label: toolId });
+  return events;
+}
+
+export function serializeLocalToRemoteState(state: SimulationState): RemotePlayerState {
+  const p = state.player;
+  return {
+    id: state.localPlayerId,
+    name: state.localPlayerName,
+    x: p.x,
+    y: p.y,
+    z: p.z,
+    yaw: p.facingYaw,
+    hp: p.hp,
+    maxHp: p.maxHp,
+    bloodPct: p.bloodPct,
+    heartBpm: p.heartBpm,
+    heartStopped: p.heartStopped,
+    downed: p.downed,
+    passedOut: p.passedOutTimer > 0,
+    walkDistance: p.walkDistance,
+    isMoving: p.isMoving,
+    isSprinting: p.isSprinting,
+    flashlightOn: p.flashlightOn,
+    bodyParts: {
+      head: { ...p.bodyParts.head },
+      torso: { ...p.bodyParts.torso },
+      leftArm: { ...p.bodyParts.leftArm },
+      rightArm: { ...p.bodyParts.rightArm },
+      leftLeg: { ...p.bodyParts.leftLeg },
+      rightLeg: { ...p.bodyParts.rightLeg },
+    },
+    lastSeen: Date.now(),
+  };
 }
 
 export function getBuildPreviewPose(state: SimulationState): {
@@ -421,13 +896,12 @@ export function getBuildPreviewPose(state: SimulationState): {
   const nearRiver = isNearRiver(x, z, 9.5);
 
   const rec = p.selectedBuildRecipeId ? RECIPES_BY_ID.get(p.selectedBuildRecipeId) : null;
-  let valid = Math.hypot(x, z) < PLAYABLE_RADIUS - 3;
+  let valid = true;
 
   if (rec?.placeableKind === 'fountain') {
-    // Allow building outside water body, connected when near river
-    valid = valid && distToRiver(x, z) >= 2.2;
+    valid = distToRiver(x, z) >= 2.2;
   } else if (rec?.placeableKind === 'wall') {
-    valid = valid && distToRiver(x, z) >= 1.8;
+    valid = distToRiver(x, z) >= 1.8;
   }
 
   return { x, y, z, yaw: p.yaw, valid, nearRiver };
@@ -442,15 +916,15 @@ export function placeStructure(
   const rec = RECIPES_BY_ID.get(recId);
   if (!rec || !rec.placeableKind) return { ok: false, message: 'Item is not placeable', events: [] };
   const count = state.craftedCounts[recId] ?? 0;
-  if (count <= 0) return { ok: false, message: 'Craft this structure first', events: [] };
+  if (count <= 0 && !state.creativeMode) return { ok: false, message: 'Craft this structure first', events: [] };
 
   const pose = getBuildPreviewPose(state);
   if (!pose.valid) {
-    setToast(state, 'CANNOT BUILD THERE (TOO CLOSE TO EDGE OR DEEP WATER)');
+    setToast(state, 'CANNOT BUILD INSIDE DEEP WATER');
     return { ok: false, message: 'Invalid placement location', events: [] };
   }
 
-  // Special behavior: Placing a Purifier near an existing unpurified Fountain attaches directly to it!
+  // Purifier near existing unpurified Fountain attaches directly to it
   if (rec.isPurifier || rec.placeableKind === 'purifier') {
     let targetFountain: BuiltStructure | null = null;
     let bestD = 4.5;
@@ -464,9 +938,9 @@ export function placeStructure(
       }
     }
     if (targetFountain) {
-      state.craftedCounts[recId] = count - 1;
+      if (!state.creativeMode) state.craftedCounts[recId] = Math.max(0, count - 1);
       targetFountain.purified = true;
-      if ((state.craftedCounts[recId] ?? 0) === 0) state.player.buildMode = false;
+      if ((state.craftedCounts[recId] ?? 0) === 0 && !state.creativeMode) state.player.buildMode = false;
       setToast(state, 'PURIFIER ATTACHED — FOUNTAIN WATER IS NOW CLEAN & SAFE!');
       return {
         ok: true,
@@ -477,13 +951,14 @@ export function placeStructure(
     }
   }
 
-  state.craftedCounts[recId] = count - 1;
+  if (!state.creativeMode) {
+    state.craftedCounts[recId] = Math.max(0, count - 1);
+  }
   const kind = rec.placeableKind;
-  const radius = kind === 'wall' ? 1.35 : kind === 'fountain' ? 1.15 : kind === 'chest' ? 0.72 : 0.45;
+  const radius = kind === 'wall' ? 1.35 : kind === 'fountain' ? 1.15 : kind === 'chest' ? 0.72 : kind === 'computer' ? 0.9 : 0.45;
   const stId = `struct-${Date.now().toString(36)}-${state.structures.length}`;
   const connected = kind === 'fountain' ? isNearRiver(pose.x, pose.z, 9.5) : false;
 
-  // If placed near a standalone purifier, auto-purify!
   let purified = false;
   if (kind === 'fountain') {
     for (const existing of state.structures) {
@@ -516,18 +991,26 @@ export function placeStructure(
     hp: 100 * rec.tier,
     maxHp: 100 * rec.tier,
     chestItems: {},
+    ownerId: state.localPlayerId,
   };
 
   state.structures.push(built);
-  if (kind === 'wall' || kind === 'chest' || kind === 'fountain') {
+  if (kind === 'wall' || kind === 'chest' || kind === 'fountain' || kind === 'computer') {
     state.colliders.push({ id: `col-${stId}`, x: built.x, z: built.z, radius: built.radius, kind: 'structure' });
   }
 
-  if ((state.craftedCounts[recId] ?? 0) === 0) {
+  if (
+    kind === 'computer' ||
+    kind === 'chest' ||
+    kind === 'fountain' ||
+    ((state.craftedCounts[recId] ?? 0) === 0 && !state.creativeMode)
+  ) {
     state.player.buildMode = false;
   }
 
-  if (kind === 'fountain') {
+  if (kind === 'computer') {
+    setToast(state, '💻 CHROME FIELD TERMINAL BUILT — PRESS [E] TO OPEN GOOGLE CHROME!');
+  } else if (kind === 'fountain') {
     setToast(
       state,
       connected
@@ -581,19 +1064,20 @@ export function transferChestItem(
 export function attackOrHunt(state: SimulationState): SimEvent[] {
   const events: SimEvent[] = [];
   const p = state.player;
-  if (p.passedOutTimer > 0 || p.attackCooldown > 0 || state.phase !== 'playing') return events;
+  if (p.passedOutTimer > 0 || p.downed || p.attackCooldown > 0 || state.phase !== 'playing') return events;
 
-  p.attackCooldown = 0.42;
+  const armPenalty = (p.bodyParts.rightArm.broken || p.bodyParts.rightArm.torn ? 0.25 : 0) +
+    (p.bodyParts.leftArm.broken ? 0.12 : 0);
+  p.attackCooldown = 0.42 + armPenalty;
   p.attackSwingTimer = 0.24;
-  p.energy = Math.max(0, p.energy - 1.1);
+  if (!state.creativeMode) p.energy = Math.max(0, p.energy - 1.1);
   const range = p.equippedWeaponRange;
-  const dmg = p.equippedWeaponDamage;
+  const dmg = state.creativeMode ? Math.max(5, p.equippedWeaponDamage) : p.equippedWeaponDamage;
   const fx = -Math.sin(p.yaw);
   const fz = -Math.cos(p.yaw);
 
   events.push({ type: 'hunter_swing', x: p.x, y: p.y + 1, z: p.z });
 
-  // 1. Check Huntable Animals in front arc
   let hitAnyAnimal = false;
   for (const a of state.animals) {
     if (!a.alive) continue;
@@ -613,7 +1097,6 @@ export function attackOrHunt(state: SimulationState): SimEvent[] {
       a.alive = false;
       a.respawnTimer = 45;
       if (a.kind === 'bunny') state.bunniesKilled++;
-      // Award Pelt, Bone, Sinew + random 300-catalog bonus drops
       const baseIdx = a.kind === 'bunny' ? 0 : a.kind === 'fox' ? 3 : 6;
       addMaterial(state, MATERIALS_BY_CATEGORY.animal[baseIdx].id, a.kind === 'stag' ? 3 : 2);
       addMaterial(state, MATERIALS_BY_CATEGORY.animal[baseIdx + 1].id, 1);
@@ -627,21 +1110,20 @@ export function attackOrHunt(state: SimulationState): SimEvent[] {
     break;
   }
 
-  // 2. Also stagger nearby enemy if swinging a crafted weapon!
-  if (!hitAnyAnimal && p.equippedWeaponId) {
+  if (!hitAnyAnimal && (p.equippedWeaponId || state.creativeMode)) {
     for (const e of state.enemies) {
       const dx = e.x - p.x;
       const dz = e.z - p.z;
       const d = Math.hypot(dx, dz);
-      if (d <= range + 0.4) {
+      if (d <= range + 0.5) {
         e.hitFlashTimer = 0.25;
-        e.attackCooldown = Math.max(e.attackCooldown, 2.2);
+        e.attackCooldown = Math.max(e.attackCooldown, 3.2);
         e.hasAttackToken = false;
         e.state = 'recover';
-        e.stateTimer = 1.1;
+        e.stateTimer = 1.6;
         const knock = resolveCircleCollisions(
-          e.x + (dx / (d || 1)) * 2.2,
-          e.z + (dz / (d || 1)) * 2.2,
+          e.x + (dx / (d || 1)) * 3.5,
+          e.z + (dz / (d || 1)) * 3.5,
           0.6,
           state.colliders,
         );
@@ -663,32 +1145,53 @@ export function cycleWeather(state: SimulationState, nextWeather?: WeatherKind):
   const idx = WEATHER_SEQUENCE.indexOf(state.weather);
   const next = nextWeather ?? WEATHER_SEQUENCE[(idx + 1) % WEATHER_SEQUENCE.length];
   state.weather = next;
-  state.weatherTimer = 44;
+  state.weatherTimer = next === 'clear' ? 0 : 48;
   if (next === 'thunderstorm') {
-    setToast(state, '⚡ THUNDERSTORM APPROACHING — SEEK SHELTER!');
+    setToast(state, '⚡ RARE THUNDERSTORM (1/150 NIGHT EVENT) — SEEK SHELTER!');
   } else if (next === 'snow') {
-    setToast(state, '❄️ BLIZZARD! STAY NEAR CAMPFIRES OR TORCHES TO PREVENT FROSTBITE!');
+    setToast(state, '❄️ RARE BLIZZARD (1/150 NIGHT EVENT) — STAY NEAR FIRE!');
   } else if (next === 'summer') {
-    setToast(state, '☀️ SUMMER HEATWAVE — ENERGY LOSES THIRST FASTER!');
+    setToast(state, '☀️ RARE HEATWAVE (1/150 NIGHT EVENT) — 2X THIRST DRAIN!');
   } else if (next === 'rain') {
-    setToast(state, '🌧️ FOREST RAINFALL — MUDDY TRAILS');
+    setToast(state, '🌧️ RARE NIGHT RAINFALL (1/150 NIGHT EVENT)!');
   } else {
     setToast(state, '🌲 CLEAR NIGHT SKY');
   }
 }
 
+export function rollNightWeather(state: SimulationState, rng: () => number = Math.random): WeatherKind {
+  if (rng() < NIGHT_WEATHER_CHANCE) {
+    const activeTypes: WeatherKind[] = ['rain', 'thunderstorm', 'snow', 'summer'];
+    const picked = activeTypes[Math.floor(rng() * activeTypes.length) % activeTypes.length];
+    cycleWeather(state, picked);
+    return picked;
+  }
+  return state.weather;
+}
+
 const CRAWLER_PATROL_POINTS = [
-  { x: 26, z: -12 },
-  { x: 18, z: 22 },
-  { x: -18, z: 16 },
-  { x: -24, z: -16 },
-  { x: 8, z: -38 },
+  { x: 46, z: -26 },
+  { x: 38, z: 32 },
+  { x: -36, z: 28 },
+  { x: -42, z: -34 },
+  { x: 18, z: -50 },
 ];
+
+function isPointNearCampfireSafeZone(state: SimulationState, x: number, z: number): boolean {
+  if (Math.hypot(x, z) < CAMPFIRE_SAFE_RADIUS) return true;
+  for (const st of state.structures) {
+    if ((st.kind === 'campfire' || st.kind === 'torch') && Math.hypot(st.x - x, st.z - z) < CAMPFIRE_SAFE_RADIUS) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function stepSimulation(
   state: SimulationState,
   input: InputState,
   rawDt: number,
+  rng: () => number = Math.random,
 ): SimEvent[] {
   const events: SimEvent[] = [];
   const dt = Math.min(Math.max(rawDt, 0), 0.05);
@@ -729,30 +1232,34 @@ export function stepSimulation(
   }
 
   state.elapsedTime += dt;
-  // Day/Night Time Progression (~10s per in-game hour = ~4m per full 24h day/night cycle)
   state.timeOfDay += dt / 10;
   if (state.timeOfDay >= 24) {
     state.timeOfDay -= 24;
     state.dayCount++;
-    setToast(state, `DAY ${state.dayCount} BEGINS — KEEP FORAGING & PURIFY WATER!`);
+    setToast(state, `DAY ${state.dayCount} BEGINS — KEEP FORAGING & EXPLORE THE WOODS!`);
   }
+  const prevPhase = state.timePhase;
   state.timePhase = getTimePhase(state.timeOfDay);
+  if (prevPhase !== 'night' && state.timePhase === 'night') {
+    rollNightWeather(state, rng);
+  }
 
-  // Weather System Cycle + Lightning Flashes
+  // Weather Duration & Lightning
   if (state.lightningFlash > 0) {
     state.lightningFlash = Math.max(0, state.lightningFlash - dt * 2.8);
   }
-  state.weatherTimer -= dt;
-  if (state.weatherTimer <= 0) {
-    cycleWeather(state);
+  if (state.weather !== 'clear') {
+    state.weatherTimer -= dt;
+    if (state.weatherTimer <= 0) {
+      cycleWeather(state, 'clear');
+    }
   }
   if (state.weather === 'thunderstorm' && state.lightningFlash === 0) {
-    // Deterministic periodic lightning strikes every ~9 seconds
     const phase = (state.elapsedTime * 0.115) % 1;
     if (phase < dt * 0.12) {
       state.lightningFlash = 1.0;
       state.trauma = Math.min(1, state.trauma + 0.32);
-      state.player.sanity = Math.max(0, state.player.sanity - 4);
+      if (!state.creativeMode) state.player.sanity = Math.max(0, state.player.sanity - 4);
       events.push({ type: 'thunder_strike', x: state.player.x, y: state.player.y + 4, z: state.player.z });
     }
   }
@@ -764,7 +1271,23 @@ export function stepSimulation(
   if (p.attackCooldown > 0) p.attackCooldown = Math.max(0, p.attackCooldown - dt);
   if (p.attackSwingTimer > 0) p.attackSwingTimer = Math.max(0, p.attackSwingTimer - dt);
 
-  if (p.passedOutTimer > 0) {
+  // Sync dynamic outer infinite wilderness chunks near player
+  syncInfiniteChunksInState(state);
+
+  // Update flying Heal Darts
+  updateDarts(state, dt, events);
+
+  // Handle downed (multiplayer awaiting teammate revive) or passedOut state
+  if (p.downed && !state.creativeMode) {
+    p.isMoving = false;
+    p.isSprinting = false;
+    updateAnimals(state, dt, events);
+    updateEnemies(state, dt, events);
+    updateHazardRings(state, dt, events);
+    return events;
+  }
+
+  if (p.passedOutTimer > 0 && !state.creativeMode) {
     p.passedOutTimer = Math.max(0, p.passedOutTimer - dt);
     p.isMoving = false;
     p.isSprinting = false;
@@ -798,13 +1321,27 @@ export function stepSimulation(
   if (input.turnRight) p.yaw -= 2.2 * dt;
 
   if (input.flashlightJustPressed) {
-    if (p.battery > 1 || p.flashlightOn) {
+    if (p.battery > 1 || p.flashlightOn || state.creativeMode) {
       p.flashlightOn = !p.flashlightOn;
       events.push({ type: 'flashlight_toggle', x: p.x, y: p.y, z: p.z });
     }
   }
 
-  if (p.flashlightOn) {
+  if (state.creativeMode) {
+    p.battery = p.maxBattery;
+    p.stamina = p.maxStamina;
+    p.staminaExhausted = false;
+    p.hunger = 100;
+    p.thirst = 100;
+    p.sanity = 100;
+    p.energy = 100;
+    p.hp = p.maxHp;
+    p.bloodPct = 100;
+    p.frostbite = 0;
+    p.heartStopped = false;
+    p.downed = false;
+    p.cardiacOverloadTimer = 0;
+  } else if (p.flashlightOn) {
     p.battery = Math.max(0, p.battery - dt * 1.45);
     if (p.battery === 0) {
       p.flashlightOn = false;
@@ -841,20 +1378,22 @@ export function stepSimulation(
   }
 
   const wantsSprint = input.sprint && p.isMoving && !p.staminaExhausted;
-  p.isSprinting = wantsSprint && p.stamina > 0;
-  if (p.isSprinting) {
-    p.stamina = Math.max(0, p.stamina - dt * 24);
-    if (p.stamina === 0) p.staminaExhausted = true;
-  } else {
-    const vitalityMult = p.hunger < 20 || p.thirst < 20 ? 0.55 : 1;
-    const regenRate = (p.isMoving ? 11 : 19) * vitalityMult;
-    p.stamina = Math.min(p.maxStamina, p.stamina + dt * regenRate);
-    if (p.staminaExhausted && p.stamina >= 25) {
-      p.staminaExhausted = false;
+  p.isSprinting = wantsSprint && (p.stamina > 0 || state.creativeMode);
+  if (!state.creativeMode) {
+    if (p.isSprinting) {
+      p.stamina = Math.max(0, p.stamina - dt * 24);
+      if (p.stamina === 0) p.staminaExhausted = true;
+    } else {
+      const vitalityMult = p.hunger < 20 || p.thirst < 20 ? 0.55 : 1;
+      const regenRate = (p.isMoving ? 11 : 19) * vitalityMult;
+      p.stamina = Math.min(p.maxStamina, p.stamina + dt * regenRate);
+      if (p.staminaExhausted && p.stamina >= 25) {
+        p.staminaExhausted = false;
+      }
     }
   }
 
-  // Survival Needs: Hunger, Thirst, Sanity, Energy, Weather (Snow Frostbite & Summer Heat Drain)
+  // Heat source check (Campfire, Built Campfires/Torches, Cabin Porch)
   let nearCampfireOrTorch = Math.hypot(p.x, p.z) < 5.0;
   if (!nearCampfireOrTorch) {
     for (const st of state.structures) {
@@ -864,66 +1403,148 @@ export function stepSimulation(
       }
     }
   }
-  // Check shelter near Logging Cabin porch too
   const nearCabinShelter = Math.hypot(p.x - 30, p.z + 22) < 5.2;
   p.nearHeatSource = nearCampfireOrTorch || nearCabinShelter;
 
-  // Frostbite during Snow when out in the open wilderness away from heat/shelter
-  if (state.weather === 'snow') {
-    if (p.nearHeatSource) {
-      p.frostbite = Math.max(0, p.frostbite - 14 * dt);
+  // Survival Needs + Frostbite + Heart BPM + Blood Loss
+  if (!state.creativeMode) {
+    if (state.weather === 'snow') {
+      if (p.nearHeatSource) {
+        p.frostbite = Math.max(0, p.frostbite - 14 * dt);
+      } else {
+        const prevFrost = p.frostbite;
+        p.frostbite = Math.min(100, p.frostbite + 4.4 * dt);
+        if (prevFrost < 75 && p.frostbite >= 75) {
+          setToast(state, '❄️ SEVERE FROSTBITE! GET TO A CAMPFIRE OR CRAFT A TORCH!');
+        }
+        if (p.frostbite >= 99 && p.hurtCooldown <= 0) {
+          applyPlayerDamage(state, 1, p.x, p.z, events);
+          p.hurtCooldown = 5.0;
+          p.frostbite = 88;
+          events.push({ type: 'frostbite_damage', x: p.x, y: p.y + 1, z: p.z });
+        }
+      }
     } else {
-      const prevFrost = p.frostbite;
-      p.frostbite = Math.min(100, p.frostbite + 4.4 * dt);
-      if (prevFrost < 75 && p.frostbite >= 75) {
-        setToast(state, '❄️ SEVERE FROSTBITE! GET TO A CAMPFIRE OR CRAFT A TORCH!');
+      p.frostbite = Math.max(0, p.frostbite - (p.nearHeatSource ? 18 : 6) * dt);
+    }
+
+    const summerThirstMult = state.weather === 'summer' ? 2.15 : 1.0;
+    const summerEnergyMult = state.weather === 'summer' ? 1.75 : 1.0;
+    const rainStaminaMult = state.weather === 'rain' || state.weather === 'thunderstorm' ? 1.15 : 1.0;
+
+    const hungerDrain = p.isSprinting ? 0.85 : p.isMoving ? 0.48 : 0.32;
+    const thirstDrain = (p.isSprinting ? 1.18 : p.isMoving ? 0.65 : 0.44) * summerThirstMult * rainStaminaMult;
+    p.hunger = Math.max(0, p.hunger - hungerDrain * dt);
+    p.thirst = Math.max(0, p.thirst - thirstDrain * dt);
+
+    if (nearCampfireOrTorch) {
+      p.energy = Math.min(100, p.energy + 7.5 * dt);
+      p.sanity = Math.min(100, p.sanity + 4.8 * dt);
+    } else {
+      const starvationPenalty = (p.hunger < 25 ? 0.5 : 0) + (p.thirst < 25 ? 0.65 : 0);
+      if (p.isSprinting) {
+        p.energy = Math.max(0, p.energy - (2.6 + starvationPenalty) * summerEnergyMult * dt);
+      } else if (p.isMoving) {
+        p.energy = Math.max(0, p.energy - (0.42 + starvationPenalty * 0.5) * summerEnergyMult * dt);
+      } else {
+        const idleRegen = p.hunger > 20 && p.thirst > 20 ? (state.weather === 'summer' ? 0.6 : 1.45) : -0.25;
+        p.energy = Math.max(0, Math.min(100, p.energy + idleRegen * dt));
       }
-      if (p.frostbite >= 99 && p.hurtCooldown <= 0) {
-        applyPlayerDamage(state, 1, p.x, p.z, events);
-        p.hurtCooldown = 5.0; // Hypothermia tick every 5s while frozen solid
-        p.frostbite = 88;
-        events.push({ type: 'frostbite_damage', x: p.x, y: p.y + 1, z: p.z });
+
+      const nightMult = state.timePhase === 'night' ? 1.25 : state.timePhase === 'day' ? 0.45 : 0.9;
+      const stormSanityPenalty = state.weather === 'thunderstorm' ? 0.55 : state.weather === 'snow' ? 0.3 : 0;
+      const inPitchDark = !p.flashlightOn || p.battery <= 0.5;
+      const darkDrain = (inPitchDark ? 1.4 : 0.15) * nightMult + stormSanityPenalty;
+      const threatDrain = state.staticIntensity * 4.5;
+      p.sanity = Math.max(0, p.sanity - (darkDrain + threatDrain) * dt);
+    }
+
+    // Active Bleeding & Torn Limb Blood Loss
+    const parts = Object.values(p.bodyParts);
+    const activeBleeds = parts.filter((bp) => bp.bleeding).length;
+    const activeBreaks = parts.filter((bp) => bp.broken).length;
+    const activeTorns = parts.filter((bp) => bp.torn).length;
+
+    if (activeBleeds > 0 || activeTorns > 0) {
+      const bloodLossRate = activeBleeds * 1.65 + activeTorns * 2.45;
+      p.bloodPct = Math.max(0, p.bloodPct - bloodLossRate * dt);
+      if (p.bloodPct <= 15) {
+        if (state.remotePlayers.length > 0) {
+          p.downed = true;
+          p.hp = 0;
+          setToast(state, '🩸 CRITICAL BLOOD LOSS — AWAITING TEAMMATE BLOOD BAG + ADRENALINE!');
+        } else {
+          p.hp = 0;
+          state.deathReason = 'EXSANGUINATION — BLOOD DROPPED BELOW 15%';
+          state.defeatDelayTimer = 0.65;
+          state.bestPages = Math.max(state.bestPages, state.pagesCollected);
+          events.push({ type: 'blood_loss_death', x: p.x, y: p.y, z: p.z });
+          return events;
+        }
       }
+    } else if (p.bloodPct < 100 && p.hunger > 45 && p.thirst > 45) {
+      p.bloodPct = Math.min(100, p.bloodPct + 0.18 * dt);
+    }
+
+    // Heart BPM Counter + Cardiac Arrest check (>= 200 BPM sustained 2.5s)
+    const targetBpm = Math.min(
+      225,
+      Math.max(
+        52,
+        72 +
+          (p.isSprinting ? 48 : p.isMoving ? 14 : 0) +
+          state.staticIntensity * 62 +
+          (100 - p.sanity) * 0.35 +
+          activeBleeds * 16 +
+          activeBreaks * 12 +
+          activeTorns * 24 +
+          (100 - p.bloodPct) * 0.55 +
+          (state.weather === 'thunderstorm' ? 14 : 0) -
+          (p.nearHeatSource && !p.isSprinting ? 10 : 0),
+      ),
+    );
+    const bpmRate = targetBpm > p.heartBpm ? 0.9 : 0.55;
+    p.heartBpm += (targetBpm - p.heartBpm) * Math.min(1, dt * bpmRate);
+
+    if (p.heartBpm >= 200) {
+      p.cardiacOverloadTimer += dt;
+      if (p.cardiacOverloadTimer >= 2.5) {
+        p.heartStopped = true;
+        p.heartBpm = 0;
+        p.hp = 0;
+        if (state.remotePlayers.length > 0) {
+          p.downed = true;
+          setToast(state, '💔 CARDIAC ARREST! AWAITING TEAMMATE DEFIBRILLATOR!');
+        } else {
+          state.deathReason = 'HEART ATTACK — FATAL CARDIAC ARREST (>200 BPM)';
+          state.defeatDelayTimer = 0.65;
+          state.bestPages = Math.max(state.bestPages, state.pagesCollected);
+          events.push({ type: 'heart_attack', x: p.x, y: p.y, z: p.z });
+          return events;
+        }
+      }
+    } else {
+      if (p.heartBpm >= 182 && p.cardiacOverloadTimer === 0) {
+        setToast(state, '💓 DANGER: HEART BPM > 180! REST TO PREVENT HEART ATTACK!', 2.5);
+      }
+      p.cardiacOverloadTimer = Math.max(0, p.cardiacOverloadTimer - dt * 1.5);
     }
   } else {
-    p.frostbite = Math.max(0, p.frostbite - (p.nearHeatSource ? 18 : 6) * dt);
+    p.heartBpm += (68 - p.heartBpm) * Math.min(1, dt * 3);
   }
 
-  // Summer heat accelerates thirst & energy loss dramatically!
-  const summerThirstMult = state.weather === 'summer' ? 2.15 : 1.0;
-  const summerEnergyMult = state.weather === 'summer' ? 1.75 : 1.0;
-  const rainStaminaMult = state.weather === 'rain' || state.weather === 'thunderstorm' ? 1.15 : 1.0;
-
-  const hungerDrain = p.isSprinting ? 0.85 : p.isMoving ? 0.48 : 0.32;
-  const thirstDrain = (p.isSprinting ? 1.18 : p.isMoving ? 0.65 : 0.44) * summerThirstMult * rainStaminaMult;
-  p.hunger = Math.max(0, p.hunger - hungerDrain * dt);
-  p.thirst = Math.max(0, p.thirst - thirstDrain * dt);
-
-  if (nearCampfireOrTorch) {
-    p.energy = Math.min(100, p.energy + 7.5 * dt);
-    p.sanity = Math.min(100, p.sanity + 4.8 * dt);
-  } else {
-    const starvationPenalty = (p.hunger < 25 ? 0.5 : 0) + (p.thirst < 25 ? 0.65 : 0);
-    if (p.isSprinting) {
-      p.energy = Math.max(0, p.energy - (2.6 + starvationPenalty) * summerEnergyMult * dt);
-    } else if (p.isMoving) {
-      p.energy = Math.max(0, p.energy - (0.42 + starvationPenalty * 0.5) * summerEnergyMult * dt);
-    } else {
-      const idleRegen = p.hunger > 20 && p.thirst > 20 ? (state.weather === 'summer' ? 0.6 : 1.45) : -0.25;
-      p.energy = Math.max(0, Math.min(100, p.energy + idleRegen * dt));
-    }
-
-    const nightMult = state.timePhase === 'night' ? 1.25 : state.timePhase === 'day' ? 0.45 : 0.9;
-    const stormSanityPenalty = state.weather === 'thunderstorm' ? 0.55 : state.weather === 'snow' ? 0.3 : 0;
-    const inPitchDark = !p.flashlightOn || p.battery <= 0.5;
-    const darkDrain = (inPitchDark ? 1.4 : 0.15) * nightMult + stormSanityPenalty;
-    const threatDrain = state.staticIntensity * 4.5;
-    p.sanity = Math.max(0, p.sanity - (darkDrain + threatDrain) * dt);
+  // Limb Injury Mobility Modifiers (Prosthetic restores ~94% stride!)
+  let legSpeedMult = 1.0;
+  for (const leg of [p.bodyParts.leftLeg, p.bodyParts.rightLeg]) {
+    if (leg.torn && !leg.prosthetic) legSpeedMult *= 0.64;
+    else if (leg.broken) legSpeedMult *= 0.8;
+    else if (leg.prosthetic) legSpeedMult *= 0.95;
   }
 
   const frostSlow = p.frostbite >= 70 ? 0.76 : 1.0;
   const exhaustionSlow = (p.energy < 18 || p.hunger < 15 || p.thirst < 15 ? 0.78 : 1) * frostSlow;
-  const speedMult = (p.speedBoostTimer > 0 ? COLA_SPEED_MULTIPLIER : 1) * exhaustionSlow;
+  const creativeFast = state.creativeMode && p.isSprinting ? 1.45 : 1.0;
+  const speedMult = (p.speedBoostTimer > 0 ? COLA_SPEED_MULTIPLIER : 1) * exhaustionSlow * legSpeedMult * creativeFast;
   const speed = (p.isSprinting ? SPRINT_SPEED : WALK_SPEED) * speedMult * moveThrottle;
 
   const prevStepBucket = Math.floor(p.walkDistance / 1.75);
@@ -956,11 +1577,12 @@ export function stepSimulation(
   }
 
   if (p.jumpBufferTimer > 0 && p.coyoteTimer > 0) {
-    p.vy = JUMP_VELOCITY;
+    const jumpPenalty = p.bodyParts.leftLeg.torn || p.bodyParts.rightLeg.torn ? 0.74 : 1.0;
+    p.vy = JUMP_VELOCITY * jumpPenalty;
     p.grounded = false;
     p.coyoteTimer = 0;
     p.jumpBufferTimer = 0;
-    p.energy = Math.max(0, p.energy - 1.6);
+    if (!state.creativeMode) p.energy = Math.max(0, p.energy - 1.6);
     p.squashX = 0.85;
     p.squashY = 1.18;
     events.push({ type: 'jump', x: p.x, y: p.y, z: p.z });
@@ -1008,8 +1630,9 @@ export function stepSimulation(
     events.push(...attackOrHunt(state));
   }
 
-  // Pass-out check
+  // Pass-out check (skipped in Creative Mode)
   if (
+    !state.creativeMode &&
     p.passoutCooldown <= 0 &&
     (p.energy <= 0.1 || (p.hunger <= 8 && p.thirst <= 8) || p.hunger <= 0.1 || p.thirst <= 0.1)
   ) {
@@ -1034,7 +1657,6 @@ export function stepSimulation(
   state.activePrompt = null;
   let interactConsumed = false;
 
-  // 1. Build mode active confirm prompt on [E]
   if (p.buildMode && p.selectedBuildRecipeId) {
     const rec = RECIPES_BY_ID.get(p.selectedBuildRecipeId);
     state.activePrompt = rec
@@ -1046,11 +1668,21 @@ export function stepSimulation(
     }
   }
 
-  // 2. Built Structure Interactions (Chests, Water Fountains + Purifiers)
+  // Built Structure Interactions (Chrome Computer, Chests, Water Fountains + Purifiers)
   if (!interactConsumed) {
     for (const st of state.structures) {
       const dist = Math.hypot(st.x - p.x, st.z - p.z);
       if (dist > 3.2) continue;
+
+      if (st.kind === 'computer') {
+        state.activePrompt = `Press [E] Open ${st.name} (Google Chrome)`;
+        if (input.interactJustPressed) {
+          state.activeComputerId = st.id;
+          events.push({ type: 'open_computer', x: st.x, y: st.y + 1, z: st.z, label: st.id });
+          interactConsumed = true;
+        }
+        break;
+      }
 
       if (st.kind === 'chest') {
         state.activePrompt = `Press [E] Open ${st.name}`;
@@ -1065,14 +1697,13 @@ export function stepSimulation(
         if (!st.connectedToRiver) {
           state.activePrompt = `${st.name} Dry (Must be <= 9.5m from River)`;
         } else if (!st.purified) {
-          // Check if player holds any purifier recipe
           const purifierRecipeId = Object.keys(state.craftedCounts).find(
             (id) => (state.craftedCounts[id] ?? 0) > 0 && RECIPES_BY_ID.get(id)?.isPurifier,
           );
           if (purifierRecipeId) {
             state.activePrompt = `Press [E] Attach Water Purifier to ${st.name}`;
             if (input.interactJustPressed) {
-              state.craftedCounts[purifierRecipeId]--;
+              if (!state.creativeMode) state.craftedCounts[purifierRecipeId]--;
               st.purified = true;
               setToast(state, 'PURIFIER INSTALLED — FOUNTAIN WATER CLEANSED!');
               events.push({ type: 'purifier_attached', x: st.x, y: st.y + 1, z: st.z });
@@ -1105,7 +1736,7 @@ export function stepSimulation(
     }
   }
 
-  // 3. Stone Well & Campfire Prompts
+  // Stone Well & Campfire Prompts
   if (!interactConsumed && !state.activePrompt) {
     if (Math.hypot(p.x + 32, p.z - 24) < 3.8 && p.thirst < 96) {
       state.activePrompt = 'Press [E] Drink Fresh Well Water';
@@ -1134,7 +1765,7 @@ export function stepSimulation(
     }
   }
 
-  // 4. Resource Node Gathering (feeds all 300 materials!)
+  // Resource Node Gathering
   for (const node of state.resourceNodes) {
     if (node.remaining <= 0) {
       node.respawnTimer -= dt;
@@ -1151,16 +1782,15 @@ export function stepSimulation(
       node.remaining--;
       if (node.remaining === 0) node.respawnTimer = 35;
 
-      // Grant 2 items from node's drops + 1 random 300-catalog material discovery
       const idxA = Math.floor(state.elapsedTime * 7 + node.remaining) % node.drops.length;
       const idxB = (idxA + 1) % node.drops.length;
       const matA = node.drops[idxA];
       const matB = node.drops[idxB];
-      const rareMat = MATERIALS_CATALOG[Math.floor((state.elapsedTime * 31 + node.x * 13) % MATERIALS_CATALOG.length) >>> 0];
+      const rareMat = MATERIALS_CATALOG[Math.floor((state.elapsedTime * 31 + Math.abs(node.x) * 13) % MATERIALS_CATALOG.length) >>> 0];
       addMaterial(state, matA, 2);
       addMaterial(state, matB, 1);
       addMaterial(state, rareMat.id, 1);
-      p.energy = Math.max(0, p.energy - 0.8);
+      if (!state.creativeMode) p.energy = Math.max(0, p.energy - 0.8);
       setToast(state, `GATHERED +${rareMat.name.toUpperCase()} & CAMP MATERIALS!`);
       events.push({
         type: 'gather_material',
@@ -1173,7 +1803,7 @@ export function stepSimulation(
     }
   }
 
-  // 5. Pages Collection
+  // Pages Collection
   for (const page of state.pages) {
     if (page.collected) continue;
     const dist = Math.hypot(page.x - p.x, page.z - p.z);
@@ -1207,7 +1837,7 @@ export function stepSimulation(
     }
   }
 
-  // 6. Supply Pickups
+  // Supply Pickups
   for (const pk of state.pickups) {
     if (pk.collected) {
       pk.respawnTimer -= dt;
@@ -1276,6 +1906,30 @@ export function stepSimulation(
   return events;
 }
 
+function updateDarts(state: SimulationState, dt: number, events: SimEvent[]): void {
+  for (let i = state.darts.length - 1; i >= 0; i--) {
+    const dart = state.darts[i];
+    dart.life -= dt;
+    dart.x += dart.vx * dt;
+    dart.y += dart.vy * dt;
+    dart.z += dart.vz * dt;
+    dart.vy -= 4.2 * dt;
+
+    // Hit remote teammate?
+    let hit = false;
+    for (const rp of state.remotePlayers) {
+      if (Math.hypot(rp.x - dart.x, rp.z - dart.z) < 1.1 && Math.abs(rp.y + 1.0 - dart.y) < 1.5) {
+        hit = true;
+        events.push({ type: 'medical_use', x: rp.x, y: rp.y + 1, z: rp.z, label: 'heal_dart' });
+        break;
+      }
+    }
+    if (hit || dart.life <= 0 || dart.y <= groundHeightAt(dart.x, dart.z)) {
+      state.darts.splice(i, 1);
+    }
+  }
+}
+
 function updateAnimals(state: SimulationState, dt: number, events: SimEvent[]): void {
   const p = state.player;
   for (const a of state.animals) {
@@ -1296,7 +1950,6 @@ function updateAnimals(state: SimulationState, dt: number, events: SimEvent[]): 
     const dz = a.z - p.z;
     const dist = Math.hypot(dx, dz);
 
-    // Check placed traps
     for (const st of state.structures) {
       if (st.kind === 'trap' && !st.triggered && Math.hypot(st.x - a.x, st.z - a.z) < 1.15) {
         st.triggered = true;
@@ -1347,15 +2000,44 @@ function updateAnimals(state: SimulationState, dt: number, events: SimEvent[]): 
   }
 }
 
-function applyPlayerDamage(state: SimulationState, amount: number, srcX: number, srcZ: number, events: SimEvent[]): void {
+export function applyPlayerDamage(
+  state: SimulationState,
+  amount: number,
+  srcX: number,
+  srcZ: number,
+  events: SimEvent[],
+  targetPartOverride?: BodyPartId,
+): void {
   const p = state.player;
-  if (p.hurtCooldown > 0 || state.defeatDelayTimer > 0 || p.passedOutTimer > 0) return;
+  if (state.creativeMode || p.hurtCooldown > 0 || state.defeatDelayTimer > 0 || p.passedOutTimer > 0 || p.downed) {
+    return;
+  }
   p.hp = Math.max(0, p.hp - amount);
   p.sanity = Math.max(0, p.sanity - 12);
-  p.hurtCooldown = 1.15;
+  p.heartBpm = Math.min(220, p.heartBpm + 26);
+  p.hurtCooldown = 1.25;
   state.damageTaken += amount;
   state.hitstopTimer = 0.055;
   state.trauma = Math.min(1, state.trauma + 0.85);
+
+  // Inflict realistic skeletal & tissue trauma on a targeted body part
+  const partOrder: BodyPartId[] = ['leftLeg', 'rightLeg', 'leftArm', 'rightArm', 'torso', 'head'];
+  const partId =
+    targetPartOverride ??
+    partOrder[Math.floor((state.damageTaken * 3 + Math.abs(srcX) + Math.abs(srcZ)) % partOrder.length) % partOrder.length];
+  const bp = p.bodyParts[partId];
+  bp.hp = Math.max(0, bp.hp - 36);
+  bp.bleeding = true;
+  if (bp.hp <= 58 && partId !== 'head' && partId !== 'torso') {
+    bp.broken = true;
+  }
+  if (bp.hp <= 15 && !bp.prosthetic && (partId === 'leftLeg' || partId === 'rightLeg' || partId === 'leftArm' || partId === 'rightArm')) {
+    bp.torn = true;
+    bp.bleeding = true;
+    setToast(state, `🩸 ${bp.label.toUpperCase()} TORN! CHECK BONE VIEWER [K]!`);
+  } else if (bp.broken) {
+    setToast(state, `🦴 ${bp.label.toUpperCase()} FRACTURED & BLEEDING! USE SPLINT + BANDAGE [K]`);
+  }
 
   const dx = p.x - srcX;
   const dz = p.z - srcZ;
@@ -1372,8 +2054,14 @@ function applyPlayerDamage(state: SimulationState, amount: number, srcX: number,
   events.push({ type: 'player_hurt', x: p.x, y: p.y + 1, z: p.z, amount });
 
   if (p.hp <= 0) {
-    state.defeatDelayTimer = 0.55;
-    state.bestPages = Math.max(state.bestPages, state.pagesCollected);
+    if (state.remotePlayers.length > 0) {
+      p.downed = true;
+      setToast(state, '🆘 DOWNED! TEAMMATE CAN REVIVE YOU WITH MEDKIT / BLOOD BAG / DEFIBRILLATOR!');
+    } else {
+      state.deathReason = 'MAULED BY FOREST HORRORS';
+      state.defeatDelayTimer = 0.55;
+      state.bestPages = Math.max(state.bestPages, state.pagesCollected);
+    }
   }
 }
 
@@ -1387,12 +2075,26 @@ function countActiveAttackTokens(state: SimulationState): number {
 
 function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): void {
   const p = state.player;
-  const nightBoost = state.timePhase === 'night' ? 1.24 : state.timePhase === 'day' ? 0.82 : 1.0;
-  const difficulty = (1 + state.pagesCollected * 0.14 + Math.min(0.45, state.elapsedTime / 240)) * nightBoost;
-  const openingGrace = state.elapsedTime < 10;
+  const nightBoost = state.timePhase === 'night' ? 1.18 : state.timePhase === 'day' ? 0.78 : 1.0;
+  const difficulty = (1 + state.pagesCollected * 0.1 + Math.min(0.35, state.elapsedTime / 300)) * nightBoost;
+  const openingGrace = state.elapsedTime < 25;
 
   for (const e of state.enemies) {
     if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+
+    // Campfire / Torch Repellent Safe Zone: push monsters gently out of 14m fire perimeter!
+    if (isPointNearCampfireSafeZone(state, e.x, e.z)) {
+      const outX = e.x || 1;
+      const outZ = e.z || 1;
+      const outLen = Math.hypot(outX, outZ) || 1;
+      e.x += (outX / outLen) * 6.5 * dt;
+      e.z += (outZ / outLen) * 6.5 * dt;
+      e.y = groundHeightAt(e.x, e.z);
+      e.hasAttackToken = false;
+      e.state = 'recover';
+      e.stateTimer = 1.8;
+      continue;
+    }
 
     const dx = p.x - e.x;
     const dz = p.z - e.z;
@@ -1414,18 +2116,18 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
       if (lit) {
         if (e.state !== 'frozen') {
           e.state = 'frozen';
-          e.stateTimer = 0.85;
+          e.stateTimer = 1.05;
           e.hitFlashTimer = 0.08;
           e.hasAttackToken = false;
           events.push({ type: 'enemy_freeze', x: e.x, y: e.y + 1.5, z: e.z });
         }
         e.beamExposure += dt;
         e.yaw = Math.atan2(-dirX, -dirZ);
-        if (e.beamExposure >= 2.2) {
+        if (e.beamExposure >= 2.0) {
           e.beamExposure = 0;
           const flankAngle = p.yaw + Math.PI * (0.75 + (state.elapsedTime % 0.6));
-          const tx = Math.max(-56, Math.min(56, p.x - Math.sin(flankAngle) * 23));
-          const tz = Math.max(-56, Math.min(56, p.z - Math.cos(flankAngle) * 23));
+          const tx = p.x - Math.sin(flankAngle) * 26;
+          const tz = p.z - Math.cos(flankAngle) * 26;
           const resolved = resolveCircleCollisions(tx, tz, 0.7, state.colliders);
           e.x = resolved.x;
           e.z = resolved.z;
@@ -1442,35 +2144,43 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
           e.yaw = Math.atan2(-dirX, -dirZ);
           if (e.stateTimer <= 0) {
             e.hasAttackToken = false;
-            if (dist < 2.35) {
+            if (dist < 2.25) {
               applyPlayerDamage(state, 1, e.x, e.z, events);
             }
             e.state = 'recover';
-            e.stateTimer = 1.0;
-            e.attackCooldown = 2.2;
+            e.stateTimer = 1.6;
+            e.attackCooldown = 4.0;
           }
         } else if (e.state === 'recover') {
           e.stateTimer -= dt;
           if (e.stateTimer <= 0) e.state = 'stalk';
         } else {
-          const stalkSpeed = (openingGrace ? 1.8 : 2.85) * difficulty;
-          e.yaw = lerpAngle(e.yaw, Math.atan2(-dirX, -dirZ), Math.min(1, dt * 6));
-          if (dist > 1.75) {
-            const nx = e.x + dirX * stalkSpeed * dt;
-            const nz = e.z + dirZ * stalkSpeed * dt;
-            const res = resolveCircleCollisions(nx, nz, 0.65, state.colliders);
-            e.x = res.x;
-            e.z = res.z;
-            e.y = groundHeightAt(e.x, e.z);
-          } else if (
-            !openingGrace &&
-            e.attackCooldown <= 0 &&
-            countActiveAttackTokens(state) < MAX_ATTACK_TOKENS
-          ) {
-            e.state = 'windup';
-            e.stateTimer = 0.42;
-            e.hasAttackToken = true;
-            events.push({ type: 'enemy_telegraph', x: e.x, y: e.y + 1.5, z: e.z });
+          // Watcher paces far back during grace or when player is inside campfire safety
+          if (openingGrace || isPointNearCampfireSafeZone(state, p.x, p.z)) {
+            if (dist < 28) {
+              e.x -= dirX * 2.4 * dt;
+              e.z -= dirZ * 2.4 * dt;
+              e.y = groundHeightAt(e.x, e.z);
+            }
+          } else {
+            const stalkSpeed = 2.55 * difficulty;
+            e.yaw = lerpAngle(e.yaw, Math.atan2(-dirX, -dirZ), Math.min(1, dt * 6));
+            if (dist > 1.85) {
+              const nx = e.x + dirX * stalkSpeed * dt;
+              const nz = e.z + dirZ * stalkSpeed * dt;
+              const res = resolveCircleCollisions(nx, nz, 0.65, state.colliders);
+              e.x = res.x;
+              e.z = res.z;
+              e.y = groundHeightAt(e.x, e.z);
+            } else if (
+              e.attackCooldown <= 0 &&
+              countActiveAttackTokens(state) < MAX_ATTACK_TOKENS
+            ) {
+              e.state = 'windup';
+              e.stateTimer = 0.55;
+              e.hasAttackToken = true;
+              events.push({ type: 'enemy_telegraph', x: e.x, y: e.y + 1.5, z: e.z });
+            }
           }
         }
       }
@@ -1483,24 +2193,26 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
         const wdx = wp.x - e.x;
         const wdz = wp.z - e.z;
         const wdist = Math.hypot(wdx, wdz) || 0.001;
-        if (wdist < 2.0) {
+        if (wdist < 2.2) {
           e.patrolIndex = (e.patrolIndex + 1) % CRAWLER_PATROL_POINTS.length;
         } else {
-          const patrolSpeed = 3.2 * Math.min(1.35, difficulty);
+          const patrolSpeed = 2.9 * Math.min(1.25, difficulty);
           e.x += (wdx / wdist) * patrolSpeed * dt;
           e.z += (wdz / wdist) * patrolSpeed * dt;
           e.y = groundHeightAt(e.x, e.z);
           e.yaw = lerpAngle(e.yaw, Math.atan2(-wdx / wdist, -wdz / wdist), Math.min(1, dt * 6));
         }
 
-        const aggroRange = openingGrace ? 0 : 17.5 + state.pagesCollected * 1.2 + (state.timePhase === 'night' ? 4.5 : 0);
+        const aggroRange = openingGrace || isPointNearCampfireSafeZone(state, p.x, p.z)
+          ? 0
+          : 15.5 + state.pagesCollected * 1.1 + (state.timePhase === 'night' ? 3.5 : 0);
         if (
           dist < aggroRange &&
           e.attackCooldown <= 0 &&
           countActiveAttackTokens(state) < MAX_ATTACK_TOKENS
         ) {
           e.state = 'windup';
-          e.stateTimer = 0.55;
+          e.stateTimer = 0.68;
           e.lungeDirX = dirX;
           e.lungeDirZ = dirZ;
           e.hasAttackToken = true;
@@ -1508,18 +2220,18 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
         }
       } else if (e.state === 'windup') {
         e.stateTimer -= dt;
-        if (e.stateTimer > 0.2) {
+        if (e.stateTimer > 0.24) {
           e.lungeDirX = dirX;
           e.lungeDirZ = dirZ;
         }
         e.yaw = lerpAngle(e.yaw, Math.atan2(-e.lungeDirX, -e.lungeDirZ), Math.min(1, dt * 12));
         if (e.stateTimer <= 0) {
           e.state = 'lunge';
-          e.stateTimer = 0.62;
+          e.stateTimer = 0.58;
         }
       } else if (e.state === 'lunge') {
         e.stateTimer -= dt;
-        const lungeSpeed = 11.4 * Math.min(1.3, difficulty);
+        const lungeSpeed = 10.6 * Math.min(1.25, difficulty);
         const res = resolveCircleCollisions(
           e.x + e.lungeDirX * lungeSpeed * dt,
           e.z + e.lungeDirZ * lungeSpeed * dt,
@@ -1533,14 +2245,14 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
         if (Math.hypot(p.x - e.x, p.z - e.z) < 1.55) {
           applyPlayerDamage(state, 1, e.x, e.z, events);
           e.state = 'recover';
-          e.stateTimer = 1.1;
+          e.stateTimer = 1.6;
           e.hasAttackToken = false;
-          e.attackCooldown = 2.6;
+          e.attackCooldown = 4.2;
         } else if (e.stateTimer <= 0) {
           e.state = 'recover';
-          e.stateTimer = 0.85;
+          e.stateTimer = 1.25;
           e.hasAttackToken = false;
-          e.attackCooldown = 2.2;
+          e.attackCooldown = 3.6;
         }
       } else if (e.state === 'recover') {
         e.stateTimer -= dt;
@@ -1550,26 +2262,36 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
     }
 
     if (e.kind === 'wisp') {
-      e.orbitAngle += e.orbitDir * 0.72 * Math.min(1.4, difficulty) * dt;
-      const desiredRadius = 11.0;
+      if (openingGrace || isPointNearCampfireSafeZone(state, p.x, p.z)) {
+        e.orbitAngle += 0.45 * dt;
+        const idleX = -42 + Math.cos(e.orbitAngle) * 10;
+        const idleZ = 34 + Math.sin(e.orbitAngle) * 10;
+        e.x += (idleX - e.x) * Math.min(1, dt * 1.5);
+        e.z += (idleZ - e.z) * Math.min(1, dt * 1.5);
+        e.y = groundHeightAt(e.x, e.z) + 1.25;
+        continue;
+      }
+
+      e.orbitAngle += e.orbitDir * 0.65 * Math.min(1.3, difficulty) * dt;
+      const desiredRadius = 12.5;
       const targetX = p.x + Math.cos(e.orbitAngle) * desiredRadius;
       const targetZ = p.z + Math.sin(e.orbitAngle) * desiredRadius;
       const toTargetX = targetX - e.x;
       const toTargetZ = targetZ - e.z;
       const toTargetDist = Math.hypot(toTargetX, toTargetZ) || 1;
-      const moveSpeed = Math.min(7.0, toTargetDist * 2.2);
+      const moveSpeed = Math.min(6.2, toTargetDist * 2.0);
 
       e.x += (toTargetX / toTargetDist) * moveSpeed * dt;
       e.z += (toTargetZ / toTargetDist) * moveSpeed * dt;
       e.y = groundHeightAt(e.x, e.z) + 1.2 + Math.sin(state.elapsedTime * 3.1) * 0.28;
       e.yaw = Math.atan2(-dirX, -dirZ);
 
-      if (!openingGrace && e.attackCooldown <= 0 && dist < 19) {
+      if (e.attackCooldown <= 0 && dist < 18) {
         if (countActiveAttackTokens(state) < MAX_ATTACK_TOKENS) {
           e.state = 'windup';
-          e.stateTimer = 0.45;
+          e.stateTimer = 0.55;
           e.hasAttackToken = true;
-          e.attackCooldown = Math.max(2.6, 4.6 - state.pagesCollected * 0.28);
+          e.attackCooldown = Math.max(3.8, 6.2 - state.pagesCollected * 0.25);
           events.push({ type: 'enemy_telegraph', x: e.x, y: e.y, z: e.z });
         }
       }
@@ -1584,9 +2306,9 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
             id: `ring-${state.elapsedTime.toFixed(2)}`,
             x: p.x,
             z: p.z,
-            radius: 2.5,
-            timer: 0.82,
-            duration: 0.82,
+            radius: 2.35,
+            timer: 0.92,
+            duration: 0.92,
             exploded: false,
           });
         }

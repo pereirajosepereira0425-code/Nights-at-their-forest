@@ -154,8 +154,13 @@ function baseTerrainHeightAt(x: number, z: number): number {
   const hills =
     Math.sin(x * 0.065) * Math.cos(z * 0.065) * 0.9 +
     Math.sin(x * 0.14 + 1.1) * Math.sin(z * 0.12 - 0.7) * 0.35;
-  const ridge = Math.max(0, dist - (PLAYABLE_RADIUS - 2)) * 0.22;
-  return hills * clearingBlend + ridge;
+  // Seamless infinite outer-wilderness rolling hills beyond Main Sector (no barrier wall!)
+  const outerBlend = Math.min(1, Math.max(0, (dist - PLAYABLE_RADIUS) / 28));
+  const outerHills =
+    (Math.sin(x * 0.028 + 0.5) * Math.cos(z * 0.031 - 0.3) * 2.4 +
+      Math.cos((x + z) * 0.055) * 0.85) *
+    outerBlend;
+  return hills * clearingBlend + outerHills;
 }
 
 export function riverWaterLevelAt(x: number, z: number): number {
@@ -281,12 +286,12 @@ export function generateWorldLayout(): WorldLayout {
     });
   }
 
-  for (let i = 0; i < 110; i++) {
-    const baseAngle = (i / 110) * Math.PI * 2 + (rand() - 0.5) * 0.04;
-    const r = PLAYABLE_RADIUS + 2 + rand() * 24;
+  for (let i = 0; i < 64; i++) {
+    const baseAngle = (i / 64) * Math.PI * 2 + (rand() - 0.5) * 0.04;
+    const r = PLAYABLE_RADIUS - 2 + rand() * 8;
     const x = Math.cos(baseAngle) * r;
     const z = Math.sin(baseAngle) * r;
-    if (Math.abs(x) < 6 && z < -PLAYABLE_RADIUS + 8 && z > -PLAYABLE_RADIUS - 8) continue;
+    if (Math.abs(x) < 8 && z < -PLAYABLE_RADIUS + 10 && z > -PLAYABLE_RADIUS - 10) continue;
 
     const scale = 1.0 + rand() * 0.5;
     trees.push({
@@ -347,7 +352,7 @@ export function generateWorldLayout(): WorldLayout {
 
     const roll = rand();
     const kind: SpritePlacement['kind'] =
-      roll < 0.62 ? 'fern' : roll < 0.88 ? 'mushroom' : 'eyes';
+      roll < 0.65 ? 'fern' : roll < 0.92 || r < 32 ? 'mushroom' : 'eyes';
     sprites.push({
       x,
       z,
