@@ -4,6 +4,10 @@ export type GameOutcome = 'none' | 'victory' | 'defeat';
 
 export type QualityPreset = 'high' | 'low';
 
+export type PcOsMode = 'website' | 'windows10';
+
+export type ComputerSetupTier = 'poor' | 'budget' | 'mid' | 'rich' | 'filthy_rich';
+
 export type EnemyKind = 'watcher' | 'crawler' | 'wisp';
 
 export type TimePhase = 'day' | 'dusk' | 'night' | 'dawn';
@@ -40,19 +44,32 @@ export type RecipeCategory =
   | 'food'
   | 'trap'
   | 'torch'
+  | 'power'
   | 'gear'
   | 'tool'
   | 'medical';
 
 export type StructureKind =
   | 'wall'
+  | 'floor'
+  | 'stairs'
+  | 'pillar'
   | 'chest'
   | 'fountain'
   | 'purifier'
   | 'campfire'
   | 'torch'
   | 'trap'
-  | 'computer';
+  | 'computer'
+  | 'generator'
+  | 'light';
+
+export interface PowerWire {
+  id: string;
+  fromId: string;
+  toId: string;
+  ownerId?: string;
+}
 
 export type BodyPartId =
   | 'head'
@@ -107,8 +124,12 @@ export interface CraftRecipe {
   batteryBoost?: number;
   speedBoostSec?: number;
   isPurifier?: boolean;
+  isWireTool?: boolean;
+  craftYield?: number;
+  lightColorHex?: number;
   medicalTool?: MedicalToolId;
   selfUsable?: boolean;
+  setupTier?: ComputerSetupTier;
 }
 
 export type ResourceNodeKind =
@@ -171,6 +192,7 @@ export interface BuiltStructure {
   maxHp: number;
   chestItems: Record<string, number>;
   triggered?: boolean;
+  powered?: boolean;
   ownerId?: string;
 }
 
@@ -224,6 +246,8 @@ export interface CircleCollider {
   z: number;
   radius: number;
   kind: 'tree' | 'rock' | 'structure';
+  y?: number;
+  height?: number;
 }
 
 export interface LandmarkDef {
@@ -326,6 +350,8 @@ export interface PlayerState {
   attackSwingTimer: number;
   buildMode: boolean;
   selectedBuildRecipeId: string | null;
+  buildFloorLevel: number;
+  wireMode: boolean;
   frostbite: number;
   nearHeatSource: boolean;
   creativeMode: boolean;
@@ -387,6 +413,8 @@ export type SimEventType =
   | 'medical_use'
   | 'heal_dart_fire'
   | 'open_computer'
+  | 'wire_connected'
+  | 'generator_toggle'
   | 'victory'
   | 'defeat';
 
@@ -437,6 +465,8 @@ export interface SimulationState {
   resourceNodes: ResourceNode[];
   animals: AnimalState[];
   structures: BuiltStructure[];
+  wires: PowerWire[];
+  wiringFromId: string | null;
   darts: DartProjectile[];
   remotePlayers: RemotePlayerState[];
   roomCode: string;
@@ -517,9 +547,18 @@ export interface HudSnapshot {
   buildMode: boolean;
   selectedBuildRecipeId: string | null;
   selectedBuildName: string | null;
+  buildFloorLevel: number;
+  targetBuildStory: number;
   buildPreviewValid: boolean;
   buildPreviewNearRiver: boolean;
+  wireMode: boolean;
+  wiringFromId: string | null;
+  wireCount: number;
+  lightsCount: number;
+  poweredLightsCount: number;
+  generatorsCount: number;
   structures: BuiltStructure[];
+  wires: PowerWire[];
   activeChestId: string | null;
   activeComputerId: string | null;
   remotePlayers: RemotePlayerState[];

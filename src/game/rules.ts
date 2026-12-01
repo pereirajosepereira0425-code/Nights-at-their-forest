@@ -9,6 +9,7 @@ import type {
   EnemyState,
   InputState,
   MedicalToolId,
+  PowerWire,
   RemotePlayerState,
   SimEvent,
   SimulationState,
@@ -41,6 +42,7 @@ export const FLASHLIGHT_CONE_COS = 0.84;
 export const MAX_ATTACK_TOKENS = 1;
 export const CAMPFIRE_SAFE_RADIUS = 14.0;
 export const NIGHT_WEATHER_CHANCE = 1 / 150;
+export const FLOOR_HEIGHT = 3.0;
 
 export function createInitialBodyParts(): Record<BodyPartId, BodyPartState> {
   return {
@@ -238,6 +240,8 @@ export function createInitialSimulationState(
       attackSwingTimer: 0,
       buildMode: false,
       selectedBuildRecipeId: null,
+      buildFloorLevel: 0,
+      wireMode: false,
       frostbite: 0,
       nearHeatSource: true,
       creativeMode: false,
@@ -257,6 +261,8 @@ export function createInitialSimulationState(
     resourceNodes: generateInitialResourceNodes(),
     animals: generateInitialAnimals(),
     structures: [],
+    wires: [],
+    wiringFromId: null,
     darts: [],
     remotePlayers: [],
     roomCode: 'FOREST-1',
@@ -286,12 +292,13 @@ export function lerpAngle(current: number, target: number, t: number): number {
   return current + diff * t;
 }
 
-/** Infinite world collider resolution (no boundary wall clamping!) */
+/** Infinite world collider resolution with vertical floor-height clearance */
 export function resolveCircleCollisions(
   x: number,
   z: number,
   radius: number,
   colliders: CircleCollider[],
+  actorY?: number,
 ): { x: number; z: number } {
   let nx = x;
   let nz = z;
@@ -299,6 +306,9 @@ export function resolveCircleCollisions(
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < colliders.length; i++) {
       const c = colliders[i];
+      if (actorY !== undefined && c.y !== undefined && c.height !== undefined) {
+        if (actorY + 1.55 <= c.y || actorY >= c.y + c.height) continue;
+      }
       const dx = nx - c.x;
       const dz = nz - c.z;
       const minDist = radius + c.radius;
@@ -317,6 +327,247 @@ export function resolveCircleCollisions(
   }
 
   return { x: nx, z: nz };
+}
+
+/** Returns walkable surface Y across terrain, multi-floor decks, and climbable staircases */
+export function getWalkableSurfaceY(
+  state: SimulationState,
+  x: number,
+  z: number,
+  actorY: number,
+): number {
+  let bestY = groundHeightAt(x, z);
+
+  for (let i = 0; i < state.structures.length; i++) {
+    const st = state.structures[i];
+    if (st.kind !== 'floor' && st.kind !== 'stairs') continue;
+
+    const dx = x - st.x;
+    const dz = z - st.z;
+    const cosY = Math.cos(st.yaw);
+    const sinY = Math.sin(st.yaw);
+    const lx = dx * cosY - dz * sinY;
+    const lz = dx * sinY + dz * cosY;
+
+    if (st.kind === 'floor') {
+      if (Math.abs(lx) <= 1.78 && Math.abs(lz) <= 1.78) {
+        const topY = st.y + 0.26;
+        if (actorY >= st.y - 0.65 && topY > bestY) {
+          bestY = topY;
+        }
+      }
+    } else if (st.kind === 'stairs') {
+      if (Math.abs(lx) <= 1.28 && Math.abs(lz) <= 1.92) {
+        const t = Math.max(0, Math.min(1, (1.8 - lz) / 3.6));
+        const stairY = st.y + t * FLOOR_HEIGHT;
+        if (actorY >= st.y - 0.95 && actorY <= st.y + FLOOR_HEIGHT + 1.15 && stairY > bestY) {
+          bestY = stairY;
+        }
+      }
+    }
+  }
+
+  return bestY;
+}
+
+export function getTargetBuildStory(state: SimulationState): number {
+  const p = state.player;
+  const playerGround = groundHeightAt(p.x, p.z);
+  const currentStory = Math.max(0, Math.round((p.y - playerGround) / FLOOR_HEIGHT));
+  return Math.max(0, Math.min(10, currentStory + p.buildFloorLevel));
+}
+
+export function stepBuildFloorLevel(state: SimulationState, delta: number): number {
+  state.player.buildFloorLevel = Math.max(-4, Math.min(8, state.player.buildFloorLevel + delta));
+  const targetStory = getTargetBuildStory(state);
+  setToast(state, `🏗️ BUILD LEVEL: FLOOR ${targetStory + 1} (+${(targetStory * FLOOR_HEIGHT).toFixed(0)}M)`);
+  return targetStory;
+}
+
+export function getOwnedWireCount(state: SimulationState): number {
+  if (state.creativeMode) return 99;
+  let total = 0;
+  for (const [id, count] of Object.entries(state.craftedCounts)) {
+    if (count > 0 && RECIPES_BY_ID.get(id)?.isWireTool) {
+      total += count;
+    }
+  }
+  return total;
+}
+
+function consumeOneWire(state: SimulationState): boolean {
+  if (state.creativeMode) return true;
+  for (const [id, count] of Object.entries(state.craftedCounts)) {
+    if (count > 0 && RECIPES_BY_ID.get(id)?.isWireTool) {
+      state.craftedCounts[id] = Math.max(0, count - 1);
+      return true;
+    }
+  }
+  return false;
+}
+
+export function getGeneratorMaxLoads(gen: BuiltStructure): number {
+  return gen.tier >= 3 ? 20 : 8;
+}
+
+function computePoweredStructureIds(state: SimulationState): Set<string> {
+  const poweredIds = new Set<string>();
+  const adj = new Map<string, string[]>();
+  for (const w of state.wires) {
+    if (!adj.has(w.fromId)) adj.set(w.fromId, []);
+    if (!adj.has(w.toId)) adj.set(w.toId, []);
+    adj.get(w.fromId)!.push(w.toId);
+    adj.get(w.toId)!.push(w.fromId);
+  }
+
+  const byId = new Map(state.structures.map((s) => [s.id, s]));
+
+  for (const gen of state.structures) {
+    if (gen.kind !== 'generator' || gen.powered === false) continue;
+    const maxLoads = getGeneratorMaxLoads(gen);
+    let loads = 0;
+    const visited = new Set<string>([gen.id]);
+    const queue: string[] = [gen.id];
+    poweredIds.add(gen.id);
+
+    while (queue.length > 0 && loads < maxLoads) {
+      const cur = queue.shift()!;
+      const neighbors = adj.get(cur);
+      if (!neighbors) continue;
+      for (const nxt of neighbors) {
+        if (visited.has(nxt)) continue;
+        visited.add(nxt);
+        const st = byId.get(nxt);
+        if (!st) continue;
+        if (st.kind === 'light' || st.kind === 'computer') {
+          if (loads < maxLoads) {
+            loads++;
+            poweredIds.add(nxt);
+            queue.push(nxt);
+          }
+        } else {
+          queue.push(nxt);
+        }
+      }
+    }
+  }
+
+  return poweredIds;
+}
+
+export function isStructureLit(state: SimulationState, structId: string): boolean {
+  return computePoweredStructureIds(state).has(structId);
+}
+
+export function getGeneratorLoad(state: SimulationState, genId: string): { poweredCount: number; maxLoads: number } {
+  const gen = state.structures.find((s) => s.id === genId && s.kind === 'generator');
+  if (!gen) return { poweredCount: 0, maxLoads: 0 };
+  const maxLoads = getGeneratorMaxLoads(gen);
+  const adj = new Map<string, string[]>();
+  for (const w of state.wires) {
+    if (!adj.has(w.fromId)) adj.set(w.fromId, []);
+    if (!adj.has(w.toId)) adj.set(w.toId, []);
+    adj.get(w.fromId)!.push(w.toId);
+    adj.get(w.toId)!.push(w.fromId);
+  }
+  const byId = new Map(state.structures.map((s) => [s.id, s]));
+  const visited = new Set<string>([gen.id]);
+  const queue: string[] = [gen.id];
+  let loads = 0;
+  while (queue.length > 0 && loads < maxLoads) {
+    const cur = queue.shift()!;
+    for (const nxt of adj.get(cur) ?? []) {
+      if (visited.has(nxt)) continue;
+      visited.add(nxt);
+      const st = byId.get(nxt);
+      if (!st) continue;
+      if (st.kind === 'light' || st.kind === 'computer') loads++;
+      queue.push(nxt);
+    }
+  }
+  return { poweredCount: Math.min(loads, maxLoads), maxLoads };
+}
+
+export function toggleWireMode(state: SimulationState, force?: boolean): boolean {
+  const next = force ?? !state.player.wireMode;
+  if (next && getOwnedWireCount(state) <= 0) {
+    state.player.wireMode = false;
+    state.wiringFromId = null;
+    setToast(state, '🔌 NEED COPPER POWER WIRE — CRAFT IN WORKBENCH (PC: [C] | Mobile: [CRAFT])');
+    return false;
+  }
+  state.player.wireMode = next;
+  if (next) {
+    state.player.buildMode = false;
+    setToast(state, '🔌 WIRE MODE ON — WALK TO A LIGHT OR GENERATOR & PRESS [E] / [USE]!');
+  } else {
+    state.wiringFromId = null;
+    setToast(state, '🔌 WIRE MODE OFF');
+  }
+  return next;
+}
+
+export function cancelWire(state: SimulationState): void {
+  state.wiringFromId = null;
+  state.player.wireMode = false;
+  setToast(state, '🔌 WIRING CANCELLED');
+}
+
+export function connectPowerWire(
+  state: SimulationState,
+  fromId: string,
+  toId: string,
+): { ok: boolean; wire?: PowerWire; message: string; events: SimEvent[] } {
+  if (fromId === toId) {
+    return { ok: false, message: 'Pick a different light or generator to connect', events: [] };
+  }
+  const a = state.structures.find((s) => s.id === fromId);
+  const b = state.structures.find((s) => s.id === toId);
+  if (!a || !b) {
+    state.wiringFromId = null;
+    return { ok: false, message: 'Target structure missing', events: [] };
+  }
+  const dup = state.wires.some(
+    (w) => (w.fromId === fromId && w.toId === toId) || (w.fromId === toId && w.toId === fromId),
+  );
+  if (dup) {
+    state.wiringFromId = null;
+    setToast(state, '🔌 THOSE TWO ARE ALREADY WIRED TOGETHER!');
+    return { ok: false, message: 'Already wired together', events: [] };
+  }
+  if (!consumeOneWire(state)) {
+    state.wiringFromId = null;
+    state.player.wireMode = false;
+    setToast(state, '🔌 OUT OF COPPER POWER WIRE — CRAFT MORE IN [C]!');
+    return { ok: false, message: 'Out of power wire', events: [] };
+  }
+
+  const wire: PowerWire = {
+    id: `wire-${Date.now().toString(36)}-${state.wires.length}`,
+    fromId,
+    toId,
+    ownerId: state.localPlayerId,
+  };
+  state.wires.push(wire);
+  state.wiringFromId = null;
+  if (getOwnedWireCount(state) <= 0) {
+    state.player.wireMode = false;
+  }
+
+  const poweredNow = isStructureLit(state, a.id) || isStructureLit(state, b.id);
+  setToast(
+    state,
+    poweredNow
+      ? '⚡ WIRE CONNECTED — LIGHTS POWERED ON!'
+      : '🔌 WIRE CONNECTED — NOW CONNECT TO A RUNNING GENERATOR!',
+  );
+
+  return {
+    ok: true,
+    wire,
+    message: poweredNow ? 'Connected & Powered' : 'Connected wire',
+    events: [{ type: 'wire_connected', x: b.x, y: b.y + 1, z: b.z }],
+  };
 }
 
 export function syncInfiniteChunksInState(state: SimulationState): {
@@ -414,7 +665,18 @@ export function toggleCreativeMode(state: SimulationState, forceState?: boolean)
     p.passedOutTimer = 0;
     p.passoutReason = null;
     p.bodyParts = createInitialBodyParts();
-    setToast(state, '✨ CREATIVE MODE: ON — INVINCIBLE & ALL 800 MATERIALS/ITEMS UNLOCKED!');
+    for (const e of state.enemies) {
+      e.hasAttackToken = false;
+      e.beamExposure = 0;
+      e.stateTimer = 0;
+      e.state = e.kind === 'watcher' ? 'stalk' : e.kind === 'crawler' ? 'patrol' : 'orbit';
+    }
+    state.hazardRings.length = 0;
+    state.staticIntensity = 0;
+    setToast(
+      state,
+      `✨ CREATIVE MODE: ON — INVINCIBLE, ENEMIES IGNORE YOU & ALL ${MATERIALS_CATALOG.length + RECIPES_CATALOG.length} ITEMS UNLOCKED!`,
+    );
   } else {
     setToast(state, '🌲 SURVIVAL MODE RESTORED — MORTAL NEEDS & TRAUMA ACTIVE');
   }
@@ -449,7 +711,8 @@ export function craftItem(
     }
   }
 
-  state.craftedCounts[recipeId] = (state.craftedCounts[recipeId] ?? 0) + 1;
+  const yieldCount = rec.craftYield ?? 1;
+  state.craftedCounts[recipeId] = (state.craftedCounts[recipeId] ?? 0) + yieldCount;
   const events: SimEvent[] = [
     {
       type: 'craft_item',
@@ -468,7 +731,18 @@ export function craftItem(
   } else if (rec.placeableKind) {
     state.player.selectedBuildRecipeId = rec.id;
     state.player.buildMode = true;
-    setToast(state, `CRAFTED ${rec.name.toUpperCase()} — BUILD MODE ACTIVE (PC: [E]/Click | Mobile: [PLACE])`);
+    state.player.wireMode = false;
+    setToast(
+      state,
+      `CRAFTED ${rec.name.toUpperCase()} — BUILD MODE ACTIVE (PC: [E]/Click | Mobile: [PLACE] · +/- FLOOR: [Z]/[X])`,
+    );
+  } else if (rec.isWireTool) {
+    state.player.wireMode = true;
+    state.player.buildMode = false;
+    setToast(
+      state,
+      `🔌 CRAFTED +${yieldCount} WIRE! WALK TO A LIGHT OR GENERATOR & PRESS [E] | [USE] TO CONNECT!`,
+    );
   } else if (rec.id === 'rec_chrome_keyboard') {
     setToast(state, '⌨️ CRAFTED KEYBOARD — CHROME TYPING UNLOCKED AT COMPUTER TERMINAL!');
   } else if (rec.id === 'rec_chrome_mouse') {
@@ -494,11 +768,17 @@ export function useOrEquipCraftedItem(
     return { ok: res.ok, message: res.message };
   }
 
+  if (rec.isWireTool) {
+    toggleWireMode(state, true);
+    return { ok: true, message: 'Wire Mode active' };
+  }
+
   if (rec.category === 'weapon' && rec.weaponDamage) {
     state.player.equippedWeaponId = rec.id;
     state.player.equippedWeaponDamage = rec.weaponDamage;
     state.player.equippedWeaponRange = rec.weaponRange ?? 3.2;
     state.player.buildMode = false;
+    state.player.wireMode = false;
     setToast(state, `EQUIPPED: ${rec.name.toUpperCase()}`);
     return { ok: true, message: `Equipped ${rec.name}` };
   }
@@ -506,7 +786,8 @@ export function useOrEquipCraftedItem(
   if (rec.placeableKind) {
     state.player.selectedBuildRecipeId = rec.id;
     state.player.buildMode = true;
-    setToast(state, `BUILD PREVIEW: ${rec.name.toUpperCase()}`);
+    state.player.wireMode = false;
+    setToast(state, `BUILD PREVIEW: ${rec.name.toUpperCase()} (FLOOR +/-: [Z]/[X])`);
     return { ok: true, message: `Selected ${rec.name} for placement` };
   }
 
@@ -891,24 +1172,33 @@ export function getBuildPreviewPose(state: SimulationState): {
   yaw: number;
   valid: boolean;
   nearRiver: boolean;
+  story: number;
 } {
   const p = state.player;
   const distAhead = 2.6;
   const x = p.x - Math.sin(p.yaw) * distAhead;
   const z = p.z - Math.cos(p.yaw) * distAhead;
-  const y = groundHeightAt(x, z);
+  const baseGround = groundHeightAt(x, z);
+  const story = getTargetBuildStory(state);
+  const rec = p.selectedBuildRecipeId ? RECIPES_BY_ID.get(p.selectedBuildRecipeId) : null;
+
+  // Story >= 1 Floor decks sit at story*FLOOR_HEIGHT - 0.26 so top walkable surface matches stair tops exactly!
+  const y =
+    rec?.placeableKind === 'floor' && story >= 1
+      ? baseGround + story * FLOOR_HEIGHT - 0.26
+      : baseGround + story * FLOOR_HEIGHT;
   const nearRiver = isNearRiver(x, z, 9.5);
 
-  const rec = p.selectedBuildRecipeId ? RECIPES_BY_ID.get(p.selectedBuildRecipeId) : null;
   let valid = true;
-
-  if (rec?.placeableKind === 'fountain') {
-    valid = distToRiver(x, z) >= 2.2;
-  } else if (rec?.placeableKind === 'wall') {
-    valid = distToRiver(x, z) >= 1.8;
+  if (story === 0) {
+    if (rec?.placeableKind === 'fountain') {
+      valid = distToRiver(x, z) >= 2.2;
+    } else if (rec?.placeableKind === 'wall') {
+      valid = distToRiver(x, z) >= 1.8;
+    }
   }
 
-  return { x, y, z, yaw: p.yaw, valid, nearRiver };
+  return { x, y, z, yaw: p.yaw, valid, nearRiver, story };
 }
 
 export function placeStructure(
@@ -959,7 +1249,20 @@ export function placeStructure(
     state.craftedCounts[recId] = Math.max(0, count - 1);
   }
   const kind = rec.placeableKind;
-  const radius = kind === 'wall' ? 1.35 : kind === 'fountain' ? 1.15 : kind === 'chest' ? 0.72 : kind === 'computer' ? 0.9 : 0.45;
+  const radius =
+    kind === 'wall'
+      ? 1.35
+      : kind === 'fountain'
+        ? 1.15
+        : kind === 'chest'
+          ? 0.72
+          : kind === 'computer'
+            ? 0.9
+            : kind === 'generator'
+              ? 0.72
+              : kind === 'pillar'
+                ? 0.28
+                : 0.45;
   const stId = `struct-${Date.now().toString(36)}-${state.structures.length}`;
   const connected = kind === 'fountain' ? isNearRiver(pose.x, pose.z, 9.5) : false;
 
@@ -995,12 +1298,32 @@ export function placeStructure(
     hp: 100 * rec.tier,
     maxHp: 100 * rec.tier,
     chestItems: {},
+    powered: kind === 'generator' ? true : false,
     ownerId: state.localPlayerId,
   };
 
   state.structures.push(built);
-  if (kind === 'wall' || kind === 'chest' || kind === 'fountain' || kind === 'computer') {
-    state.colliders.push({ id: `col-${stId}`, x: built.x, z: built.z, radius: built.radius, kind: 'structure' });
+
+  // Elevation-aware blocking colliders (floors, stairs & lights are walkable/non-blocking)
+  if (
+    kind === 'wall' ||
+    kind === 'pillar' ||
+    kind === 'chest' ||
+    kind === 'fountain' ||
+    kind === 'computer' ||
+    kind === 'generator'
+  ) {
+    const colHeight =
+      kind === 'pillar' ? FLOOR_HEIGHT : kind === 'wall' ? 2.75 : kind === 'generator' ? 1.45 : 1.6;
+    state.colliders.push({
+      id: `col-${stId}`,
+      x: built.x,
+      z: built.z,
+      radius: built.radius,
+      kind: 'structure',
+      y: built.y,
+      height: colHeight,
+    });
   }
 
   if (
@@ -1014,6 +1337,14 @@ export function placeStructure(
 
   if (kind === 'computer') {
     setToast(state, '💻 CHROME TERMINAL BUILT — PC: [E] | Mobile: [USE] TO OPEN!');
+  } else if (kind === 'generator') {
+    setToast(state, '⚡ GENERATOR BUILT (ON)! WIRE LIGHTS TO IT WITH POWER WIRE ([G] / [E])!');
+  } else if (kind === 'light') {
+    setToast(state, '💡 LIGHT PLACED! USE COPPER WIRE ([E] / [G]) TO CONNECT IT TO A GENERATOR!');
+  } else if (kind === 'stairs') {
+    setToast(state, `🪜 STAIRS BUILT AT FLOOR ${pose.story + 1} — WALK UP TO REACH FLOOR ${pose.story + 2}!`);
+  } else if (kind === 'floor') {
+    setToast(state, `🪵 FLOOR DECK BUILT AT FLOOR ${pose.story + 1}!`);
   } else if (kind === 'fountain') {
     setToast(
       state,
@@ -1235,9 +1566,15 @@ const CRAWLER_PATROL_POINTS = [
 
 function isPointNearCampfireSafeZone(state: SimulationState, x: number, z: number): boolean {
   if (Math.hypot(x, z) < CAMPFIRE_SAFE_RADIUS) return true;
+  let poweredIds: Set<string> | null = null;
   for (const st of state.structures) {
-    if ((st.kind === 'campfire' || st.kind === 'torch') && Math.hypot(st.x - x, st.z - z) < CAMPFIRE_SAFE_RADIUS) {
-      return true;
+    if (st.kind === 'campfire' || st.kind === 'torch') {
+      if (Math.hypot(st.x - x, st.z - z) < CAMPFIRE_SAFE_RADIUS) return true;
+    } else if (st.kind === 'light') {
+      if (!poweredIds) poweredIds = computePoweredStructureIds(state);
+      if (poweredIds.has(st.id) && Math.hypot(st.x - x, st.z - z) < CAMPFIRE_SAFE_RADIUS) {
+        return true;
+      }
     }
   }
   return false;
@@ -1453,13 +1790,22 @@ export function stepSimulation(
     }
   }
 
-  // Heat source check (Campfire, Built Campfires/Torches, Cabin Porch)
+  // Heat & Electric Light Safety Check (Campfire, Built Torches, Powered Lights, Cabin Porch)
   let nearCampfireOrTorch = Math.hypot(p.x, p.z) < 5.0;
   if (!nearCampfireOrTorch) {
+    let poweredIds: Set<string> | null = null;
     for (const st of state.structures) {
-      if ((st.kind === 'torch' || st.kind === 'campfire') && Math.hypot(st.x - p.x, st.z - p.z) < 5.5) {
-        nearCampfireOrTorch = true;
-        break;
+      if (st.kind === 'torch' || st.kind === 'campfire') {
+        if (Math.hypot(st.x - p.x, st.z - p.z) < 5.5 && Math.abs(st.y - p.y) < 3.8) {
+          nearCampfireOrTorch = true;
+          break;
+        }
+      } else if (st.kind === 'light') {
+        if (!poweredIds) poweredIds = computePoweredStructureIds(state);
+        if (poweredIds.has(st.id) && Math.hypot(st.x - p.x, st.z - p.z) < 7.2 && Math.abs(st.y - p.y) < 4.0) {
+          nearCampfireOrTorch = true;
+          break;
+        }
       }
     }
   }
@@ -1611,7 +1957,7 @@ export function stepSimulation(
   if (p.isMoving) {
     const stepX = p.x + moveX * speed * dt;
     const stepZ = p.z + moveZ * speed * dt;
-    const resolved = resolveCircleCollisions(stepX, stepZ, PLAYER_RADIUS, state.colliders);
+    const resolved = resolveCircleCollisions(stepX, stepZ, PLAYER_RADIUS, state.colliders, p.y);
     const actualDist = Math.hypot(resolved.x - p.x, resolved.z - p.z);
     p.x = resolved.x;
     p.z = resolved.z;
@@ -1622,6 +1968,14 @@ export function stepSimulation(
         events.push({ type: 'footstep', x: p.x, y: p.y, z: p.z });
       }
     }
+  }
+
+  // Smooth step-up onto stair treads and floor deck edges
+  const wasGrounded = p.grounded;
+  const preSurfaceY = getWalkableSurfaceY(state, p.x, p.z, p.y);
+  if (wasGrounded && preSurfaceY > p.y && preSurfaceY - p.y <= 0.98) {
+    p.y = preSurfaceY;
+    p.vy = 0;
   }
 
   if (p.grounded) {
@@ -1652,12 +2006,12 @@ export function stepSimulation(
     p.vy *= 0.65;
   }
 
-  const groundY = groundHeightAt(p.x, p.z);
   p.vy -= GRAVITY * dt;
   p.y += p.vy * dt;
+  const groundY = getWalkableSurfaceY(state, p.x, p.z, p.y);
 
-  if (p.y <= groundY) {
-    if (!p.grounded && p.vy < -4.0) {
+  if (p.y <= groundY || (wasGrounded && !input.jumpJustPressed && p.vy <= 0 && p.y - groundY <= 0.32)) {
+    if (!wasGrounded && p.vy < -4.0) {
       p.squashX = 1.2;
       p.squashY = 0.8;
       events.push({ type: 'land', x: p.x, y: groundY, z: p.z });
@@ -1728,32 +2082,103 @@ export function stepSimulation(
     }
   }
 
-  // Built Structure Interactions (Chrome Computer, Chests, Water Fountains + Purifiers)
+  // Built Structure Interactions (Generators, Lights + Wires, Chrome Computer, Chests, Water Fountains + Purifiers)
   if (!interactConsumed) {
+    let bestStruct: BuiltStructure | null = null;
+    let bestDist = 3.5;
     for (const st of state.structures) {
-      const dist = Math.hypot(st.x - p.x, st.z - p.z);
-      if (dist > 3.2) continue;
+      if (st.kind === 'floor' || st.kind === 'stairs' || st.kind === 'pillar' || st.kind === 'trap' || st.kind === 'torch' || st.kind === 'campfire' || st.kind === 'wall') {
+        continue;
+      }
+      const distXZ = Math.hypot(st.x - p.x, st.z - p.z);
+      const distY = Math.abs(st.y - p.y);
+      if (distXZ <= 3.45 && distY <= 3.1 && distXZ < bestDist) {
+        bestDist = distXZ;
+        bestStruct = st;
+      }
+    }
 
-      if (st.kind === 'computer') {
+    if (bestStruct) {
+      const st = bestStruct;
+      const ownedWires = getOwnedWireCount(state);
+
+      if (st.kind === 'generator') {
+        const genOn = st.powered !== false;
+        const load = getGeneratorLoad(state, st.id);
+        if (state.wiringFromId) {
+          if (state.wiringFromId === st.id) {
+            state.activePrompt = `Wiring from ${st.name} · Walk to any Light & press PC: [E] | Mobile: [USE]`;
+          } else {
+            state.activePrompt = `PC: [E] | Mobile: [USE] · Connect Power Wire to ${st.name} (${load.poweredCount}/${load.maxLoads} Loads)`;
+            if (input.interactJustPressed) {
+              events.push(...connectPowerWire(state, state.wiringFromId, st.id).events);
+              interactConsumed = true;
+            }
+          }
+        } else if (p.wireMode) {
+          state.activePrompt = `PC: [E] | Mobile: [USE] · Start Power Wire from ${st.name} (${ownedWires} Left)`;
+          if (input.interactJustPressed) {
+            state.wiringFromId = st.id;
+            setToast(state, `🔌 WIRE STARTED AT ${st.name.toUpperCase()} — NOW CLICK [E]/[USE] ON A LIGHT!`);
+            interactConsumed = true;
+          }
+        } else {
+          state.activePrompt = `PC: [E] | Mobile: [USE] · ${st.name} [${genOn ? 'ON' : 'OFF'}] (${load.poweredCount}/${load.maxLoads}) · [G] Wire`;
+          if (input.interactJustPressed) {
+            st.powered = !genOn;
+            setToast(
+              state,
+              st.powered
+                ? `⚡ ${st.name.toUpperCase()} STARTED — WIRED LIGHTS ON!`
+                : `🔇 ${st.name.toUpperCase()} STOPPED — WIRED LIGHTS OFF`,
+            );
+            events.push({ type: 'generator_toggle', x: st.x, y: st.y + 0.8, z: st.z });
+            interactConsumed = true;
+          }
+        }
+      } else if (st.kind === 'light') {
+        const lit = isStructureLit(state, st.id);
+        if (state.wiringFromId) {
+          if (state.wiringFromId === st.id) {
+            state.activePrompt = `Wiring from ${st.name} · Walk to a Generator (or Light) & press PC: [E] | Mobile: [USE]`;
+          } else {
+            state.activePrompt = `PC: [E] | Mobile: [USE] · Connect Power Wire to ${st.name}`;
+            if (input.interactJustPressed) {
+              events.push(...connectPowerWire(state, state.wiringFromId, st.id).events);
+              interactConsumed = true;
+            }
+          }
+        } else if (p.wireMode || (!lit && ownedWires > 0)) {
+          state.activePrompt = `PC: [E] | Mobile: [USE] · Attach Wire to ${st.name} (${ownedWires} Wire${ownedWires === 1 ? '' : 's'})`;
+          if (input.interactJustPressed) {
+            if (ownedWires <= 0) {
+              setToast(state, '🔌 CRAFT COPPER POWER WIRE IN WORKBENCH (PC: [C] | Mobile: [CRAFT])');
+            } else {
+              state.wiringFromId = st.id;
+              state.player.wireMode = true;
+              setToast(state, `🔌 WIRE ATTACHED TO ${st.name.toUpperCase()} — WALK TO GENERATOR & PRESS [E] / [USE]!`);
+            }
+            interactConsumed = true;
+          }
+        } else if (!lit) {
+          state.activePrompt = `${st.name} (Unpowered — Craft Power Wire in [C] & Connect to Generator)`;
+        } else {
+          state.activePrompt = `💡 ${st.name} · POWERED ON (Press [G] to Daisy-Chain Wire)`;
+        }
+      } else if (st.kind === 'computer') {
         state.activePrompt = `PC: [E] | Mobile: [USE] · Open ${st.name} (Google Chrome)`;
         if (input.interactJustPressed) {
           state.activeComputerId = st.id;
           events.push({ type: 'open_computer', x: st.x, y: st.y + 1, z: st.z, label: st.id });
           interactConsumed = true;
         }
-        break;
-      }
-
-      if (st.kind === 'chest') {
+      } else if (st.kind === 'chest') {
         state.activePrompt = `PC: [E] | Mobile: [USE] · Open ${st.name}`;
         if (input.interactJustPressed) {
           state.activeChestId = st.id;
           interactConsumed = true;
         }
-        break;
-      }
-
-      if (st.kind === 'fountain') {
+      } else if (st.kind === 'fountain') {
         if (!st.connectedToRiver) {
           state.activePrompt = `${st.name} Dry (Must be <= 9.5m from River)`;
         } else if (!st.purified) {
@@ -1791,7 +2216,6 @@ export function stepSimulation(
             interactConsumed = true;
           }
         }
-        break;
       }
     }
   }
@@ -1961,7 +2385,9 @@ export function stepSimulation(
     if (d < minEnemyDist) minEnemyDist = d;
   }
   state.nearestThreatDist = minEnemyDist;
-  state.staticIntensity = Math.max(0, Math.min(1, 1 - (minEnemyDist - 3) / 19));
+  state.staticIntensity = state.creativeMode
+    ? 0
+    : Math.max(0, Math.min(1, 1 - (minEnemyDist - 3) / 19));
 
   return events;
 }
@@ -2136,6 +2562,7 @@ function countActiveAttackTokens(state: SimulationState): number {
 
 function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): void {
   const p = state.player;
+  const creativePeaceful = state.creativeMode;
   const isRedMoon = state.weather === 'red_moon';
   const redMoonDmg = isRedMoon ? 2 : 1;
   const maxTokens = isRedMoon ? 2 : MAX_ATTACK_TOKENS;
@@ -2168,6 +2595,22 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
     const dirZ = dz / dist;
 
     if (e.kind === 'watcher') {
+      if (creativePeaceful) {
+        e.state = 'stalk';
+        e.beamExposure = 0;
+        e.hasAttackToken = false;
+        e.stateTimer = 0;
+        if (dist < 22) {
+          const rx = e.x - dirX * 2.6 * dt;
+          const rz = e.z - dirZ * 2.6 * dt;
+          const res = resolveCircleCollisions(rx, rz, 0.65, state.colliders);
+          e.x = res.x;
+          e.z = res.z;
+          e.y = groundHeightAt(e.x, e.z);
+        }
+        continue;
+      }
+
       const lit = isPointInFlashlightBeam(
         p.x,
         p.z,
@@ -2253,6 +2696,11 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
     }
 
     if (e.kind === 'crawler') {
+      if (creativePeaceful && e.state !== 'patrol') {
+        e.state = 'patrol';
+        e.stateTimer = 0;
+        e.hasAttackToken = false;
+      }
       if (e.state === 'patrol') {
         const wp = CRAWLER_PATROL_POINTS[e.patrolIndex % CRAWLER_PATROL_POINTS.length];
         const wdx = wp.x - e.x;
@@ -2268,7 +2716,7 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
           e.yaw = lerpAngle(e.yaw, Math.atan2(-wdx / wdist, -wdz / wdist), Math.min(1, dt * 6));
         }
 
-        const aggroRange = openingGrace || isPointNearCampfireSafeZone(state, p.x, p.z)
+        const aggroRange = creativePeaceful || openingGrace || isPointNearCampfireSafeZone(state, p.x, p.z)
           ? 0
           : 15.5 + state.pagesCollected * 1.1 + (state.timePhase === 'night' ? 3.5 : 0) + (isRedMoon ? 7.5 : 0);
         if (
@@ -2327,7 +2775,10 @@ function updateEnemies(state: SimulationState, dt: number, events: SimEvent[]): 
     }
 
     if (e.kind === 'wisp') {
-      if (openingGrace || isPointNearCampfireSafeZone(state, p.x, p.z)) {
+      if (creativePeaceful || openingGrace || isPointNearCampfireSafeZone(state, p.x, p.z)) {
+        e.state = 'orbit';
+        e.hasAttackToken = false;
+        e.stateTimer = 0;
         e.orbitAngle += 0.45 * dt;
         const idleX = -42 + Math.cos(e.orbitAngle) * 10;
         const idleZ = 34 + Math.sin(e.orbitAngle) * 10;

@@ -18,7 +18,7 @@ export default defineConfig(() => {
           id: '/',
           name: 'DEAD TIMBER — Forest Survival Horror',
           short_name: 'DEAD TIMBER',
-          description: 'Survive the cursed pine forest: craft 500 items, purify river water, hunt wildlife, build shelters, and escape past dusk.',
+          description: 'Survive the cursed pine forest: craft 1,000 items from 450 materials, purify river water, hunt wildlife, build shelters, and escape past dusk.',
           theme_color: '#06080b',
           background_color: '#06080b',
           display: 'standalone',

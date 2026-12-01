@@ -2,18 +2,26 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MATERIALS_CATALOG } from './catalogMaterials';
 import {
+  FLOOR_HEIGHT,
   applyIncomingMedicalAction,
   applyPlayerDamage,
+  connectPowerWire,
   createInitialSimulationState,
   cycleWeather,
+  getTargetBuildStory,
+  getWalkableSurfaceY,
   isPointInFlashlightBeam,
+  isStructureLit,
+  placeStructure,
   resolveCircleCollisions,
   rollNightWeather,
+  stepBuildFloorLevel,
   stepSimulation,
   syncInfiniteChunksInState,
   toggleCreativeMode,
   useMedicalTool,
 } from './rules';
+import { createSavePayload, restoreSimulationFromSave } from './saveSystem';
 import {
   EXTRACTION_GATE,
   INITIAL_PAGES,
@@ -282,7 +290,7 @@ test('infinite wilderness allows walking past main sector and dynamically stream
   assert.ok(shifted.loadedKeys.length > 0, 'New chunks around player should load');
 });
 
-test('creative mode grants invincibility and unlocks all 300 materials and 500 craftables', () => {
+test('creative mode grants invincibility and unlocks all 450 materials and 1000 craftables', () => {
   const state = createInitialSimulationState(0, null, []);
   state.phase = 'playing';
   toggleCreativeMode(state, true);
@@ -471,4 +479,174 @@ test('interactive prompts show both PC and Mobile controls', () => {
   assert.ok(state.activePrompt?.includes('PC: [E]'), 'Prompt must state PC control');
   assert.ok(state.activePrompt?.includes('Mobile: [USE]'), 'Prompt must state Mobile control');
 });
+
+test('enemies completely ignore player in creative mode even close by outside safe zone', () => {
+  const state = createInitialSimulationState(0, null, []);
+  state.phase = 'playing';
+  state.elapsedTime = 40;
+  state.player.x = 30;
+  state.player.z = 30;
+  state.player.flashlightOn = true;
+
+  const watcher = state.enemies.find((e) => e.kind === 'watcher')!;
+  watcher.x = state.player.x;
+  watcher.z = state.player.z - 6;
+
+  const crawler = state.enemies.find((e) => e.kind === 'crawler')!;
+  crawler.x = state.player.x + 6;
+  crawler.z = state.player.z;
+  crawler.attackCooldown = 0;
+
+  const wisp = state.enemies.find((e) => e.kind === 'wisp')!;
+  wisp.x = state.player.x;
+  wisp.z = state.player.z + 6;
+  wisp.attackCooldown = 0;
+
+  toggleCreativeMode(state, true);
+
+  for (let i = 0; i < 180; i++) {
+    stepSimulation(state, emptyInput(), 1 / 60);
+  }
+
+  assert.equal(watcher.state, 'stalk', 'Watcher must not freeze, windup, or attack in Creative Mode');
+  assert.ok(
+    Math.hypot(watcher.x - state.player.x, watcher.z - state.player.z) >= 6,
+    'Watcher must not advance toward Creative player',
+  );
+  assert.equal(crawler.state, 'patrol', 'Crawler must stay patrolling and ignore Creative player');
+  assert.equal(wisp.state, 'orbit', 'Wisp must ignore Creative player and peacefully orbit wilderness');
+  assert.equal(state.hazardRings.length, 0, 'Wisp must not spawn hazard rings in Creative Mode');
+  assert.equal(state.staticIntensity, 0, 'Static intensity must remain 0 in Creative Mode');
+  assert.equal(state.player.hp, state.player.maxHp, 'Creative player HP must remain full');
+});
+
+test('multi-floor building lets player place 2nd floor decks, climb stairs onto floor 2, and walk underneath upper walls', () => {
+  const state = createInitialSimulationState(0, null, []);
+  state.phase = 'playing';
+  toggleCreativeMode(state, true);
+
+  // Place Stairs on Floor 1 at x=12, z=12 facing -Z
+  state.player.x = 12;
+  state.player.z = 14.6;
+  state.player.y = groundHeightAt(12, 14.6);
+  state.player.yaw = 0;
+  const stairRes = placeStructure(state, 'rec_starter_wood_stairs');
+  assert.equal(stairRes.ok, true);
+  const stairs = stairRes.structure!;
+
+  // Switch to Floor 2 (+1) and place Floor Deck just past top of stairs
+  const targetStory = stepBuildFloorLevel(state, 1);
+  assert.equal(targetStory, 1);
+  assert.equal(getTargetBuildStory(state), 1);
+
+  state.player.x = 12;
+  state.player.z = stairs.z - 3.4 + 2.6;
+  const deckRes = placeStructure(state, 'rec_starter_wood_floor');
+  assert.equal(deckRes.ok, true);
+  const deck = deckRes.structure!;
+  assert.ok(deck.y > stairs.y + 2.0, '2nd floor deck must be elevated at +FLOOR_HEIGHT');
+
+  // Place a 2nd-floor Wall directly on Floor 2
+  state.player.x = 20;
+  state.player.z = 22.6;
+  const upperWallRes = placeStructure(state, 'rec_starter_wood_wall');
+  assert.equal(upperWallRes.ok, true);
+  const upperWall = upperWallRes.structure!;
+  assert.ok(upperWall.y >= groundHeightAt(upperWall.x, upperWall.z) + FLOOR_HEIGHT - 0.1);
+
+  // Walking at ground level directly under the 2nd-floor wall should NOT be blocked
+  const groundBelow = groundHeightAt(upperWall.x, upperWall.z);
+  const underPass = resolveCircleCollisions(upperWall.x, upperWall.z, 0.55, state.colliders, groundBelow);
+  assert.equal(underPass.x, upperWall.x, 'Ground-level movement must pass freely underneath 2nd-floor wall');
+  assert.equal(underPass.z, upperWall.z);
+
+  // Walk player forward up the staircase from bottom tread onto the 2nd floor
+  state.player.x = stairs.x;
+  state.player.z = stairs.z + 1.65;
+  state.player.y = groundHeightAt(state.player.x, state.player.z);
+  state.player.grounded = true;
+  state.player.yaw = 0;
+
+  const fwd = { ...emptyInput(), forward: true };
+  for (let i = 0; i < 65; i++) {
+    stepSimulation(state, fwd, 1 / 60);
+  }
+  const deckTopY = getWalkableSurfaceY(state, deck.x, deck.z, state.player.y);
+  assert.ok(deckTopY > stairs.y + 2.7, 'Upper deck top surface must align with stair summit');
+  assert.ok(state.player.y >= stairs.y + 2.7, `Player should climb stairs onto 2nd floor (got y=${state.player.y.toFixed(2)})`);
+  assert.equal(state.player.grounded, true);
+});
+
+test('craftable generators, power wires, and lights illuminate structures when wired and persist across saves', () => {
+  const state = createInitialSimulationState(0, null, []);
+  state.phase = 'playing';
+  state.craftedCounts['rec_starter_generator'] = 1;
+  state.craftedCounts['rec_light_floodlight'] = 1;
+  state.craftedCounts['rec_light_ceiling_lamp'] = 1;
+  state.craftedCounts['rec_power_wire'] = 2;
+
+  // Place generator on ground
+  state.player.x = 16;
+  state.player.z = 16;
+  state.player.yaw = 0;
+  const genRes = placeStructure(state, 'rec_starter_generator');
+  assert.equal(genRes.ok, true);
+  const gen = genRes.structure!;
+  assert.equal(gen.powered, true);
+
+  // Place floodlight & hanging lamp on Floor 2
+  stepBuildFloorLevel(state, 1);
+  state.player.x = 18;
+  state.player.z = 16;
+  const floodRes = placeStructure(state, 'rec_light_floodlight');
+  assert.equal(floodRes.ok, true);
+  const flood = floodRes.structure!;
+
+  state.player.x = 20;
+  state.player.z = 16;
+  const lampRes = placeStructure(state, 'rec_light_ceiling_lamp');
+  assert.equal(lampRes.ok, true);
+  const lamp = lampRes.structure!;
+
+  // Initially unpowered
+  assert.equal(isStructureLit(state, flood.id), false);
+  assert.equal(isStructureLit(state, lamp.id), false);
+
+  // Wire floodlight -> generator (consumes 1 wire)
+  const w1 = connectPowerWire(state, flood.id, gen.id);
+  assert.equal(w1.ok, true);
+  assert.equal(isStructureLit(state, flood.id), true);
+  assert.equal(isStructureLit(state, lamp.id), false);
+  assert.equal(state.craftedCounts['rec_power_wire'], 1);
+
+  // Daisy-chain lamp -> floodlight (powers lamp too!)
+  const w2 = connectPowerWire(state, lamp.id, flood.id);
+  assert.equal(w2.ok, true);
+  assert.equal(isStructureLit(state, lamp.id), true);
+  assert.equal(state.craftedCounts['rec_power_wire'], 0);
+
+  // Press [E] near generator to toggle OFF -> both lights turn off; press [E] again -> back ON
+  state.player.buildFloorLevel = 0;
+  state.player.x = gen.x;
+  state.player.z = gen.z + 1.5;
+  state.player.y = gen.y;
+  stepSimulation(state, { ...emptyInput(), interactJustPressed: true }, 1 / 60);
+  assert.equal(gen.powered, false);
+  assert.equal(isStructureLit(state, flood.id), false);
+  assert.equal(isStructureLit(state, lamp.id), false);
+
+  stepSimulation(state, { ...emptyInput(), interactJustPressed: true }, 1 / 60);
+  assert.equal(gen.powered, true);
+  assert.equal(isStructureLit(state, flood.id), true);
+  assert.equal(isStructureLit(state, lamp.id), true);
+
+  // Save payload round-trip restores wires & lit state
+  const payload = createSavePayload(state, 'test-power-run');
+  const restored = restoreSimulationFromSave(payload, 0, null);
+  assert.equal(restored.wires.length, 2);
+  assert.equal(isStructureLit(restored, flood.id), true);
+  assert.equal(isStructureLit(restored, lamp.id), true);
+});
+
+
 

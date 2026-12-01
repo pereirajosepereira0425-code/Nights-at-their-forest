@@ -14,7 +14,7 @@ import { RECIPES_CATALOG } from './game/catalogRecipes';
 import { createForestHorrorEngine, type ForestHorrorEngine } from './game/engine';
 import { createInitialBodyParts } from './game/rules';
 import { loadSaveSlots, type SaveSlot } from './game/saveSystem';
-import type { HudSnapshot } from './game/types';
+import type { HudSnapshot, PcOsMode } from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
@@ -80,9 +80,18 @@ const INITIAL_HUD: HudSnapshot = {
   buildMode: false,
   selectedBuildRecipeId: null,
   selectedBuildName: null,
+  buildFloorLevel: 0,
+  targetBuildStory: 0,
   buildPreviewValid: false,
   buildPreviewNearRiver: false,
+  wireMode: false,
+  wiringFromId: null,
+  wireCount: 0,
+  lightsCount: 0,
+  poweredLightsCount: 0,
+  generatorsCount: 0,
   structures: [],
+  wires: [],
   activeChestId: null,
   activeComputerId: null,
   remotePlayers: [],
@@ -112,6 +121,27 @@ export default function App() {
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [savesOpen, setSavesOpen] = useState(false);
   const [saveSlots, setSaveSlots] = useState<SaveSlot[]>(() => loadSaveSlots());
+  const [pcOsMode, setPcOsMode] = useState<PcOsMode>(() => {
+    try {
+      return window.localStorage.getItem('dead_timber_pc_os_mode') === 'windows10'
+        ? 'windows10'
+        : 'website';
+    } catch {
+      return 'website';
+    }
+  });
+
+  const togglePcOsMode = () => {
+    setPcOsMode((prev) => {
+      const next: PcOsMode = prev === 'website' ? 'windows10' : 'website';
+      try {
+        window.localStorage.setItem('dead_timber_pc_os_mode', next);
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const [hud, setHud] = useState<HudSnapshot>(() => {
     const autostart =
@@ -237,6 +267,8 @@ export default function App() {
           }}
           quality={hud.quality}
           onToggleQuality={() => engineRef.current?.toggleQuality()}
+          pcOsMode={pcOsMode}
+          onTogglePcOsMode={togglePcOsMode}
           creativeMode={hud.creativeMode}
           onToggleCreative={() => engineRef.current?.toggleCreativeMode()}
           roomCode={hud.roomCode}
@@ -282,6 +314,9 @@ export default function App() {
             onOpenSaves={openSavesManager}
             onInteract={() => engineRef.current?.triggerInteract()}
             onToggleBuildMode={() => engineRef.current?.toggleBuildMode()}
+            onStepBuildFloor={(delta) => engineRef.current?.stepBuildFloor(delta)}
+            onToggleWireMode={() => engineRef.current?.toggleWireMode()}
+            onCancelWire={() => engineRef.current?.cancelWire()}
             onConfirmBuild={() => engineRef.current?.confirmBuild()}
             onHunt={() => engineRef.current?.triggerHunt()}
           />
@@ -351,6 +386,8 @@ export default function App() {
           {hud.activeComputerId && (
             <ChromeComputerModal
               hud={hud}
+              pcOsMode={pcOsMode}
+              onTogglePcOsMode={togglePcOsMode}
               onOpenCrafting={() => {
                 engineRef.current?.closeComputer();
                 setCraftingOpen(true);
@@ -364,6 +401,8 @@ export default function App() {
       {(hud.phase === 'paused' || hud.phase === 'gameover') && (
         <GameModal
           hud={hud}
+          pcOsMode={pcOsMode}
+          onTogglePcOsMode={togglePcOsMode}
           onResume={() => engineRef.current?.resume()}
           onRestart={() => {
             setTouchSprint(false);

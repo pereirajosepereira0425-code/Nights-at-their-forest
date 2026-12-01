@@ -10,11 +10,14 @@ interface CraftingDrawerProps {
   onClose: () => void;
 }
 
-const RECIPE_CATS: Array<{ id: RecipeCategory | 'all'; label: string }> = [
+const RECIPE_CATS: Array<{ id: RecipeCategory | 'all' | 'computer' | 'floors'; label: string }> = [
   { id: 'all', label: 'ALL' },
+  { id: 'power', label: '⚡ POWER & LIGHTS' },
+  { id: 'floors', label: '🏢 FLOORS & STAIRS' },
+  { id: 'computer', label: '💻 PC SETUPS' },
   { id: 'medical', label: '🩺 MEDICAL' },
   { id: 'weapon', label: 'WEAPONS' },
-  { id: 'wall', label: 'WALLS' },
+  { id: 'wall', label: '🧱 WALLS & FLOORS' },
   { id: 'chest', label: 'CHESTS' },
   { id: 'water', label: 'WATER / PURIFIER' },
   { id: 'food', label: 'FOOD' },
@@ -45,7 +48,7 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
   onClose,
 }) => {
   const [tab, setTab] = useState<'craft' | 'materials'>('craft');
-  const [recipeCat, setRecipeCat] = useState<RecipeCategory | 'all'>('all');
+  const [recipeCat, setRecipeCat] = useState<RecipeCategory | 'all' | 'computer' | 'floors'>('all');
   const [matCat, setMatCat] = useState<MaterialCategory | 'all'>('all');
   const [search, setSearch] = useState('');
   const [onlyCraftable, setOnlyCraftable] = useState(false);
@@ -53,7 +56,15 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
   const filteredRecipes = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = RECIPES_CATALOG.filter((rec) => {
-      if (recipeCat !== 'all' && rec.category !== recipeCat) return false;
+      if (recipeCat === 'computer') {
+        if (rec.placeableKind !== 'computer') return false;
+      } else if (recipeCat === 'floors') {
+        if (rec.placeableKind !== 'floor' && rec.placeableKind !== 'stairs' && rec.placeableKind !== 'pillar') {
+          return false;
+        }
+      } else if (recipeCat !== 'all' && rec.category !== recipeCat) {
+        return false;
+      }
       if (q && !rec.name.toLowerCase().includes(q) && !rec.description.toLowerCase().includes(q)) {
         return false;
       }
@@ -63,7 +74,7 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
       }
       return true;
     });
-    return list.slice(0, 80); // Render crisp virtualized slice of top 80 matches for 60fps UI
+    return list.slice(0, 120); // Render crisp virtualized slice of top 120 matches for 60fps UI
   }, [recipeCat, search, onlyCraftable, hud.inventory, hud.craftedCounts, hud.creativeMode]);
 
   const filteredMaterials = useMemo(() => {
@@ -126,7 +137,11 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={tab === 'craft' ? 'Search 500 craftables (chrome, bandage, splint, wall, purifier)...' : 'Search 300 materials...'}
+              placeholder={
+                tab === 'craft'
+                  ? `Search ${hud.totalCraftablesCatalog} craftables (floor, stairs, generator, light, wire, chrome)...`
+                  : `Search ${hud.totalMaterialsCatalog} materials...`
+              }
               className="flex-1 min-w-[200px] px-3 py-1.5 bg-[#06080b] border border-[#334155] font-mono-hud text-xs text-[#f1f5f9] focus:outline-none focus:border-[#38bdf8]"
             />
             {tab === 'craft' && (
@@ -140,7 +155,7 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
                   color: '#f8fafc',
                 }}
               >
-                {onlyCraftable ? '✓ CRAFTABLE / OWNED ONLY' : 'SHOW ALL 500'}
+                {onlyCraftable ? '✓ CRAFTABLE / OWNED ONLY' : `SHOW ALL ${hud.totalCraftablesCatalog}`}
               </button>
             )}
           </div>
@@ -154,7 +169,7 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
                   type="button"
                   onClick={() =>
                     tab === 'craft'
-                      ? setRecipeCat(c.id as RecipeCategory | 'all')
+                      ? setRecipeCat(c.id as RecipeCategory | 'all' | 'computer' | 'floors')
                       : setMatCat(c.id as MaterialCategory | 'all')
                   }
                   className="px-2 py-1 border font-mono-hud text-[10px] font-bold uppercase cursor-pointer"
@@ -207,6 +222,33 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
                           {rec.selfUsable ? '✓ USABLE ON SELF & TEAMMATES IRL' : '🤝 TEAMMATE-ONLY IRL (AVAILABLE IN SOLO)'}
                         </div>
                       )}
+                      {rec.setupTier && (
+                        <div
+                          className="font-mono-hud text-[9px] font-bold mt-0.5"
+                          style={{
+                            color:
+                              rec.setupTier === 'poor'
+                                ? '#fdba74'
+                                : rec.setupTier === 'budget'
+                                  ? '#93c5fd'
+                                  : rec.setupTier === 'mid'
+                                    ? '#c084fc'
+                                    : rec.setupTier === 'rich'
+                                      ? '#4ade80'
+                                      : '#facc15',
+                          }}
+                        >
+                          {rec.setupTier === 'poor'
+                            ? '💸 POOR SETUP TIER · SUPPORTS CHROME & WIN 10'
+                            : rec.setupTier === 'budget'
+                              ? '🗄️ BUDGET SETUP TIER · SUPPORTS CHROME & WIN 10'
+                              : rec.setupTier === 'mid'
+                                ? '🎮 MID/GAMER SETUP · SUPPORTS CHROME & WIN 10'
+                                : rec.setupTier === 'rich'
+                                  ? '💼 RICH MOGUL SETUP · SUPPORTS CHROME & WIN 10'
+                                  : '👑 FILTHY RICH BILLIONAIRE RIG · CHROME & WIN 10'}
+                        </div>
+                      )}
                       <div className="text-[11px] text-[#94a3b8] mt-1">{rec.description}</div>
 
                       <div className="flex flex-wrap gap-1.5 mt-2">
@@ -251,17 +293,19 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
                           type="button"
                           onClick={() => {
                             onUseOrEquip(rec.id);
-                            if (rec.placeableKind) onClose();
+                            if (rec.placeableKind || rec.isWireTool) onClose();
                           }}
                           className="px-3 py-1 bg-[#0284c7] hover:bg-[#0ea5e9] border border-[#7dd3fc]/50 font-mono-hud text-xs font-bold text-[#f8fafc] uppercase cursor-pointer"
                         >
-                          {rec.placeableKind
-                            ? 'PLACE IN WORLD'
-                            : rec.category === 'weapon'
-                              ? isEquipped
-                                ? '✓ EQUIPPED'
-                                : 'EQUIP'
-                              : 'USE'}
+                          {rec.isWireTool
+                            ? '🔌 EQUIP WIRE'
+                            : rec.placeableKind
+                              ? 'PLACE IN WORLD'
+                              : rec.category === 'weapon'
+                                ? isEquipped
+                                  ? '✓ EQUIPPED'
+                                  : 'EQUIP'
+                                : 'USE'}
                         </button>
                       )}
                     </div>

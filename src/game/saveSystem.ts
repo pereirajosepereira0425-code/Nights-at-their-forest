@@ -1,10 +1,11 @@
-import { syncInfiniteChunksInState } from './rules';
+import { FLOOR_HEIGHT, syncInfiniteChunksInState } from './rules';
 import type {
   AnimalState,
   BuiltStructure,
   EnemyState,
   PageCollectible,
   PlayerState,
+  PowerWire,
   ResourceNode,
   SimulationState,
   SupplyPickup,
@@ -61,6 +62,7 @@ export interface SaveSlotPayload {
   resourceNodes: ResourceNode[];
   animals: AnimalState[];
   structures: BuiltStructure[];
+  wires?: PowerWire[];
   enemies: EnemyState[];
 }
 
@@ -114,6 +116,7 @@ export function createSavePayload(state: SimulationState, runId: string): SaveSl
     resourceNodes: cloneJson(state.resourceNodes.filter((n) => !n.id.startsWith('chunk-'))),
     animals: cloneJson(state.animals.filter((a) => !a.id.startsWith('chunk-'))),
     structures: cloneJson(state.structures),
+    wires: cloneJson(state.wires),
     enemies: cloneJson(state.enemies).map((e) => ({
       ...e,
       hasAttackToken: false,
@@ -235,10 +238,28 @@ export function restoreSimulationFromSave(
   const layout = generateWorldLayout();
   const colliders = [...layout.colliders];
   const structures = cloneJson(payload.structures || []);
+  const wires = cloneJson(payload.wires || []);
 
   for (const st of structures) {
-    if (st.kind === 'wall' || st.kind === 'chest' || st.kind === 'fountain' || st.kind === 'computer') {
-      colliders.push({ id: `col-${st.id}`, x: st.x, z: st.z, radius: st.radius, kind: 'structure' });
+    if (
+      st.kind === 'wall' ||
+      st.kind === 'pillar' ||
+      st.kind === 'chest' ||
+      st.kind === 'fountain' ||
+      st.kind === 'computer' ||
+      st.kind === 'generator'
+    ) {
+      const colHeight =
+        st.kind === 'pillar' ? FLOOR_HEIGHT : st.kind === 'wall' ? 2.75 : st.kind === 'generator' ? 1.45 : 1.6;
+      colliders.push({
+        id: `col-${st.id}`,
+        x: st.x,
+        z: st.z,
+        radius: st.radius,
+        kind: 'structure',
+        y: st.y,
+        height: colHeight,
+      });
     }
   }
 
@@ -248,6 +269,8 @@ export function restoreSimulationFromSave(
   player.hurtCooldown = 0.6;
   player.attackCooldown = 0;
   player.attackSwingTimer = 0;
+  player.buildFloorLevel = player.buildFloorLevel ?? 0;
+  player.wireMode = false;
   player.creativeMode = Boolean(payload.creativeMode);
 
   const pages = cloneJson(payload.pages);
@@ -291,6 +314,8 @@ export function restoreSimulationFromSave(
     resourceNodes: cloneJson(payload.resourceNodes || []),
     animals: cloneJson(payload.animals || []),
     structures,
+    wires,
+    wiringFromId: null,
     darts: [],
     remotePlayers: [],
     roomCode: payload.roomCode || 'FOREST-1',

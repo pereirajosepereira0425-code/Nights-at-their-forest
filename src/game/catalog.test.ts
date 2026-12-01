@@ -29,14 +29,14 @@ function emptyInput(): InputState {
   };
 }
 
-test('catalog contains 300 unique usable materials and 500 valid craftables', () => {
-  assert.equal(MATERIALS_CATALOG.length, 300);
+test('catalog contains 450 unique usable materials and 1000 valid craftables', () => {
+  assert.equal(MATERIALS_CATALOG.length, 450);
   const matIds = new Set(MATERIALS_CATALOG.map((m) => m.id));
-  assert.equal(matIds.size, 300, 'All 300 material IDs must be unique');
+  assert.equal(matIds.size, 450, 'All 450 material IDs must be unique');
 
-  assert.equal(RECIPES_CATALOG.length, 500);
+  assert.equal(RECIPES_CATALOG.length, 1000);
   const recIds = new Set(RECIPES_CATALOG.map((r) => r.id));
-  assert.equal(recIds.size, 500, 'All 500 craftable recipe IDs must be unique');
+  assert.equal(recIds.size, 1000, 'All 1000 craftable recipe IDs must be unique');
 
   for (const rec of RECIPES_CATALOG) {
     assert.ok(rec.ingredients.length >= 1, `Recipe ${rec.id} must have ingredients`);
@@ -236,9 +236,24 @@ test('hunting bunny with crafted spear awards drops and increments bunniesKilled
 });
 
 test('catalog includes craftable Google Chrome Computer, Keyboard, Mouse, and all 9 Medical Tools', () => {
-  const pc = RECIPES_BY_ID.get('rec_starter_chrome_computer');
-  assert.ok(pc, 'Chrome Field Terminal recipe must exist');
-  assert.equal(pc.placeableKind, 'computer');
+  const pcIds = [
+    'rec_pc_cardboard_crt',
+    'rec_pc_milk_crate_netbook',
+    'rec_starter_chrome_computer',
+    'rec_pc_office_cube',
+    'rec_pc_dual_rgb_gamer',
+    'rec_pc_cybercafe_triple',
+    'rec_pc_streamer_studio',
+    'rec_pc_executive_glass',
+    'rec_pc_gold_ultrawide',
+    'rec_pc_diamond_quantum',
+    'rec_pc_orbital_trillionaire',
+  ];
+  for (const id of pcIds) {
+    const rec = RECIPES_BY_ID.get(id);
+    assert.ok(rec, `PC setup recipe ${id} must exist`);
+    assert.equal(rec.placeableKind, 'computer');
+  }
 
   const keyboard = RECIPES_BY_ID.get('rec_chrome_keyboard');
   const mouse = RECIPES_BY_ID.get('rec_chrome_mouse');
@@ -275,3 +290,28 @@ test('catalog includes craftable Google Chrome Computer, Keyboard, Mouse, and al
     assert.equal(rec.category, 'medical');
   }
 });
+
+test('catalog includes multi-floor building parts, generators, electric lights, and copper power wire', () => {
+  const floor = RECIPES_BY_ID.get('rec_starter_wood_floor');
+  const stairs = RECIPES_BY_ID.get('rec_starter_wood_stairs');
+  const pillar = RECIPES_BY_ID.get('rec_starter_stone_pillar');
+  const gen = RECIPES_BY_ID.get('rec_starter_generator');
+  const heavyGen = RECIPES_BY_ID.get('rec_heavy_generator');
+  const flood = RECIPES_BY_ID.get('rec_light_floodlight');
+  const hang = RECIPES_BY_ID.get('rec_light_ceiling_lamp');
+  const pole = RECIPES_BY_ID.get('rec_light_street_pole');
+  const wire = RECIPES_BY_ID.get('rec_power_wire');
+
+  assert.equal(floor?.placeableKind, 'floor');
+  assert.equal(stairs?.placeableKind, 'stairs');
+  assert.equal(pillar?.placeableKind, 'pillar');
+  assert.equal(gen?.placeableKind, 'generator');
+  assert.equal(heavyGen?.placeableKind, 'generator');
+  assert.equal(flood?.placeableKind, 'light');
+  assert.equal(hang?.placeableKind, 'light');
+  assert.equal(pole?.placeableKind, 'light');
+  assert.equal(wire?.isWireTool, true);
+  assert.ok((wire?.craftYield ?? 1) >= 2, 'Power wire recipe should craft multiple wire spools');
+  assert.equal(RECIPES_CATALOG.length, 1000);
+});
+

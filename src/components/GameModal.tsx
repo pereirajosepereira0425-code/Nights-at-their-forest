@@ -1,8 +1,10 @@
 import { useState, type FC } from 'react';
-import type { HudSnapshot } from '../game/types';
+import type { HudSnapshot, PcOsMode } from '../game/types';
 
 interface GameModalProps {
   hud: HudSnapshot;
+  pcOsMode: PcOsMode;
+  onTogglePcOsMode: () => void;
   onResume: () => void;
   onRestart: () => void;
   onReturnToTitle: () => void;
@@ -16,6 +18,8 @@ interface GameModalProps {
 
 export const GameModal: FC<GameModalProps> = ({
   hud,
+  pcOsMode,
+  onTogglePcOsMode,
   onResume,
   onRestart,
   onReturnToTitle,
@@ -185,6 +189,17 @@ export const GameModal: FC<GameModalProps> = ({
             style={{ color: hud.quality === 'high' ? '#93c5fd' : '#fde68a' }}
           >
             GRAPHICS: {hud.quality === 'high' ? 'HIGH (3D SCANS)' : 'LOW (RETRO)'}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onTogglePcOsMode();
+            }}
+            className="w-full py-2 bg-[#0f172a] hover:bg-[#1e293b] text-[#7dd3fc] font-mono-hud text-xs font-bold tracking-wider uppercase border border-[#38bdf8]/40 cursor-pointer"
+          >
+            PC OS: {pcOsMode === 'windows10' ? '📦 VIRTUALBOX VM (x86)' : '🌐 WEBSITE ONLY (CHROME)'}
           </button>
 
           <button

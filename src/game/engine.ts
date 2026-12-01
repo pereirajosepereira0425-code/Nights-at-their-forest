@@ -12,6 +12,8 @@ import {
   createBuildPreviewMesh,
   createResourceNodeMesh,
   createStructureMesh,
+  createWireMesh,
+  getStructureWireAnchor,
   updateBuildPreviewMesh,
 } from './buildingBuilder';
 import { MATERIALS_CATALOG } from './catalogMaterials';
@@ -28,17 +30,25 @@ import { buildRetroForestScene, type BuiltForest } from './forestBuilder';
 import { MultiplayerClient } from './multiplayerClient';
 import { applyForestQualityPreset, upgradeForestWithRealScans } from './realisticForestAssets';
 import {
+  FLOOR_HEIGHT,
   applyIncomingMedicalAction,
+  cancelWire,
   computeTargetGuidance,
   craftItem,
   createInitialSimulationState,
   formatGameClock,
   getBuildPreviewPose,
+  getOwnedWireCount,
+  getTargetBuildStory,
+  getWalkableSurfaceY,
+  isStructureLit,
   placeStructure,
   serializeLocalToRemoteState,
   setToast,
+  stepBuildFloorLevel,
   stepSimulation,
   toggleCreativeMode as toggleSimCreativeMode,
+  toggleWireMode,
   transferChestItem,
   useMedicalTool as simUseMedicalTool,
   useOrEquipCraftedItem,
@@ -107,6 +117,9 @@ export interface ForestHorrorEngine {
     targetRemoteId?: string,
   ) => { ok: boolean; message: string };
   toggleBuildMode: (recipeId?: string) => void;
+  stepBuildFloor: (delta: number) => void;
+  toggleWireMode: () => void;
+  cancelWire: () => void;
   confirmBuild: () => void;
   closeChest: () => void;
   closeComputer: () => void;
@@ -426,26 +439,72 @@ export function createForestHorrorEngine(
     }
   }
 
-  // Built Player Structures & Build Hologram Preview
-  const structureVisuals = new Map<string, { group: THREE.Group; purified: boolean; triggered: boolean }>();
+  // Built Player Structures, 3D Power Wires & Build Hologram Preview
+  const structureVisuals = new Map<
+    string,
+    { group: THREE.Group; purified: boolean; triggered: boolean; powered: boolean; lit: boolean }
+  >();
+  const wireVisuals = new Map<string, { mesh: THREE.Mesh; powered: boolean }>();
+  let dragWireMesh: THREE.Mesh | null = null;
   const buildPreview = createBuildPreviewMesh();
   scene.add(buildPreview);
+
+  function syncWireVisuals(): void {
+    const byId = new Map(sim.structures.map((s) => [s.id, s]));
+    const aliveWires = new Set<string>();
+    for (const w of sim.wires) {
+      const a = byId.get(w.fromId);
+      const b = byId.get(w.toId);
+      if (!a || !b) continue;
+      aliveWires.add(w.id);
+      const powered = isStructureLit(sim, w.fromId) || isStructureLit(sim, w.toId);
+      const existing = wireVisuals.get(w.id);
+      if (!existing || existing.powered !== powered) {
+        if (existing) {
+          scene.remove(existing.mesh);
+          existing.mesh.geometry.dispose();
+          (existing.mesh.material as THREE.Material).dispose();
+        }
+        const mesh = createWireMesh(getStructureWireAnchor(a), getStructureWireAnchor(b), powered);
+        scene.add(mesh);
+        wireVisuals.set(w.id, { mesh, powered });
+      }
+    }
+    for (const [id, entry] of wireVisuals.entries()) {
+      if (!aliveWires.has(id)) {
+        scene.remove(entry.mesh);
+        entry.mesh.geometry.dispose();
+        (entry.mesh.material as THREE.Material).dispose();
+        wireVisuals.delete(id);
+      }
+    }
+  }
 
   function syncStructuresVisuals(): void {
     const aliveIds = new Set<string>();
     for (const st of sim.structures) {
       aliveIds.add(st.id);
+      const lit = st.kind === 'light' ? isStructureLit(sim, st.id) : false;
+      const genPowered = st.powered !== false;
       const existing = structureVisuals.get(st.id);
-      if (!existing || existing.purified !== st.purified || existing.triggered !== Boolean(st.triggered)) {
+      if (
+        !existing ||
+        existing.purified !== st.purified ||
+        existing.triggered !== Boolean(st.triggered) ||
+        existing.powered !== genPowered ||
+        existing.lit !== lit
+      ) {
         if (existing) {
           scene.remove(existing.group);
         }
-        const mesh = createStructureMesh(st, textures);
+        const mesh = createStructureMesh(st, textures, lit);
         scene.add(mesh);
         structureVisuals.set(st.id, {
           group: mesh,
           purified: st.purified,
           triggered: Boolean(st.triggered),
+          powered: genPowered,
+          lit,
         });
       }
     }
@@ -455,6 +514,7 @@ export function createForestHorrorEngine(
         structureVisuals.delete(id);
       }
     }
+    syncWireVisuals();
   }
 
   // Heal Dart Projectile Pool
@@ -659,10 +719,37 @@ export function createForestHorrorEngine(
   let lastBpm = Math.round(sim.player.heartBpm);
   let lastBlood = Math.round(sim.player.bloodPct);
   let lastBuildMode = sim.player.buildMode;
+  let lastFloorLevel = sim.player.buildFloorLevel;
+  let lastWireMode = sim.player.wireMode;
+  let lastWiringFromId: string | null = sim.wiringFromId;
+  let lastWireCount = sim.wires.length;
   let lastStructCount = sim.structures.length;
   let lastRemoteCount = sim.remotePlayers.length;
   let lastToast: string | null = sim.statusToast;
   let lastWeather: WeatherKind = sim.weather;
+
+  function addColliderForStructure(st: (typeof sim.structures)[number]): void {
+    if (
+      st.kind === 'wall' ||
+      st.kind === 'pillar' ||
+      st.kind === 'chest' ||
+      st.kind === 'fountain' ||
+      st.kind === 'computer' ||
+      st.kind === 'generator'
+    ) {
+      const colHeight =
+        st.kind === 'pillar' ? FLOOR_HEIGHT : st.kind === 'wall' ? 2.75 : st.kind === 'generator' ? 1.45 : 1.6;
+      sim.colliders.push({
+        id: `col-${st.id}`,
+        x: st.x,
+        z: st.z,
+        radius: st.radius,
+        kind: 'structure',
+        y: st.y,
+        height: colHeight,
+      });
+    }
+  }
 
   // WebSocket Co-op Multiplayer Client
   const mpClient = new MultiplayerClient(sim.localPlayerId, {
@@ -676,9 +763,7 @@ export function createForestHorrorEngine(
       for (const st of structures) {
         if (!sim.structures.some((existing) => existing.id === st.id)) {
           sim.structures.push(st);
-          if (st.kind === 'wall' || st.kind === 'chest' || st.kind === 'fountain' || st.kind === 'computer') {
-            sim.colliders.push({ id: `col-${st.id}`, x: st.x, z: st.z, radius: st.radius, kind: 'structure' });
-          }
+          addColliderForStructure(st);
         }
       }
       syncStructuresVisuals();
@@ -697,9 +782,7 @@ export function createForestHorrorEngine(
     onStructure: (st) => {
       if (!sim.structures.some((existing) => existing.id === st.id)) {
         sim.structures.push(st);
-        if (st.kind === 'wall' || st.kind === 'chest' || st.kind === 'fountain' || st.kind === 'computer') {
-          sim.colliders.push({ id: `col-${st.id}`, x: st.x, z: st.z, radius: st.radius, kind: 'structure' });
-        }
+        addColliderForStructure(st);
         syncStructuresVisuals();
         pushHud(true);
       }
@@ -758,6 +841,10 @@ export function createForestHorrorEngine(
       roundedBpm !== lastBpm ||
       roundedBlood !== lastBlood ||
       sim.player.buildMode !== lastBuildMode ||
+      sim.player.buildFloorLevel !== lastFloorLevel ||
+      sim.player.wireMode !== lastWireMode ||
+      sim.wiringFromId !== lastWiringFromId ||
+      sim.wires.length !== lastWireCount ||
       sim.structures.length !== lastStructCount ||
       sim.remotePlayers.length !== lastRemoteCount ||
       sim.statusToast !== lastToast ||
@@ -779,6 +866,10 @@ export function createForestHorrorEngine(
     lastBpm = roundedBpm;
     lastBlood = roundedBlood;
     lastBuildMode = sim.player.buildMode;
+    lastFloorLevel = sim.player.buildFloorLevel;
+    lastWireMode = sim.player.wireMode;
+    lastWiringFromId = sim.wiringFromId;
+    lastWireCount = sim.wires.length;
     lastStructCount = sim.structures.length;
     lastRemoteCount = sim.remotePlayers.length;
     lastToast = sim.statusToast;
@@ -790,6 +881,18 @@ export function createForestHorrorEngine(
     const buildRec = sim.player.selectedBuildRecipeId
       ? RECIPES_BY_ID.get(sim.player.selectedBuildRecipeId)
       : null;
+
+    let lightsCount = 0;
+    let poweredLightsCount = 0;
+    let generatorsCount = 0;
+    for (const st of sim.structures) {
+      if (st.kind === 'light') {
+        lightsCount++;
+        if (isStructureLit(sim, st.id)) poweredLightsCount++;
+      } else if (st.kind === 'generator') {
+        generatorsCount++;
+      }
+    }
 
     onHudUpdate({
       phase: sim.phase,
@@ -862,9 +965,18 @@ export function createForestHorrorEngine(
       buildMode: sim.player.buildMode,
       selectedBuildRecipeId: sim.player.selectedBuildRecipeId,
       selectedBuildName: buildRec?.name ?? null,
+      buildFloorLevel: sim.player.buildFloorLevel,
+      targetBuildStory: getTargetBuildStory(sim),
       buildPreviewValid: sim.buildPreviewValid,
       buildPreviewNearRiver: sim.buildPreviewNearRiver,
+      wireMode: sim.player.wireMode,
+      wiringFromId: sim.wiringFromId,
+      wireCount: getOwnedWireCount(sim),
+      lightsCount,
+      poweredLightsCount,
+      generatorsCount,
       structures: sim.structures.map((s) => ({ ...s, chestItems: { ...s.chestItems } })),
+      wires: sim.wires.map((w) => ({ ...w })),
       activeChestId: sim.activeChestId,
       activeComputerId: sim.activeComputerId,
       remotePlayers: sim.remotePlayers.map((rp) => ({ ...rp })),
@@ -979,6 +1091,11 @@ export function createForestHorrorEngine(
           pushHud(true);
           return;
         }
+        if (sim.wiringFromId || sim.player.wireMode) {
+          cancelWire(sim);
+          pushHud(true);
+          return;
+        }
         if (sim.phase === 'playing') {
           sim.phase = 'paused';
           keysHeld.clear();
@@ -999,6 +1116,7 @@ export function createForestHorrorEngine(
         pushHud(true);
       } else if (code === 'KeyB' && sim.phase === 'playing') {
         sim.player.buildMode = !sim.player.buildMode;
+        if (sim.player.buildMode) sim.player.wireMode = false;
         if (sim.player.buildMode && sim.player.selectedBuildRecipeId) {
           const pose = getBuildPreviewPose(sim);
           sim.buildPreviewValid = pose.valid;
@@ -1007,6 +1125,15 @@ export function createForestHorrorEngine(
           sim.buildPreviewValid = false;
           sim.buildPreviewNearRiver = false;
         }
+        pushHud(true);
+      } else if (code === 'KeyZ' && sim.phase === 'playing') {
+        stepBuildFloorLevel(sim, -1);
+        pushHud(true);
+      } else if (code === 'KeyX' && sim.phase === 'playing') {
+        stepBuildFloorLevel(sim, 1);
+        pushHud(true);
+      } else if (code === 'KeyG' && sim.phase === 'playing') {
+        toggleWireMode(sim);
         pushHud(true);
       } else if (code === 'KeyR' && (sim.phase === 'playing' || sim.phase === 'paused')) {
         resetSimulationToPlaying();
@@ -1211,6 +1338,14 @@ export function createForestHorrorEngine(
         audio.playBuild();
         syncStructuresVisuals();
         spawnParticleBurst(ev.x ?? 0, ev.y ?? 0.5, ev.z ?? 0, 14, 0.6, 0.85, 0.55, 3.2, 2.4, 0.6, 1.0);
+      } else if (ev.type === 'wire_connected') {
+        audio.playCraft();
+        syncStructuresVisuals();
+        spawnParticleBurst(ev.x ?? 0, ev.y ?? 1.0, ev.z ?? 0, 12, 0.98, 0.85, 0.25, 2.8, 2.0, 0.55, 0.9);
+      } else if (ev.type === 'generator_toggle') {
+        audio.playFlashlightClick();
+        syncStructuresVisuals();
+        spawnParticleBurst(ev.x ?? 0, ev.y ?? 0.8, ev.z ?? 0, 8, 0.4, 0.95, 0.55, 2.2, 1.6, 0.45, 0.8);
       } else if (ev.type === 'hunter_swing') {
         audio.playSwing();
       } else if (ev.type === 'animal_hit' || ev.type === 'animal_kill') {
@@ -1343,9 +1478,16 @@ export function createForestHorrorEngine(
     const atmo = computeDayNightAtmosphere(sim.timeOfDay);
     let nearTorch = false;
     for (const st of sim.structures) {
-      if ((st.kind === 'torch' || st.kind === 'campfire') && Math.hypot(st.x - sim.player.x, st.z - sim.player.z) < 6) {
-        nearTorch = true;
-        break;
+      if (st.kind === 'torch' || st.kind === 'campfire') {
+        if (Math.hypot(st.x - sim.player.x, st.z - sim.player.z) < 6 && Math.abs(st.y - sim.player.y) < 4) {
+          nearTorch = true;
+          break;
+        }
+      } else if (st.kind === 'light' && isStructureLit(sim, st.id)) {
+        if (Math.hypot(st.x - sim.player.x, st.z - sim.player.z) < 7.5 && Math.abs(st.y - sim.player.y) < 4) {
+          nearTorch = true;
+          break;
+        }
       }
     }
     const darkParams = stepDarkAdaptation(
@@ -1521,6 +1663,52 @@ export function createForestHorrorEngine(
     syncStructuresVisuals();
     syncRemoteTeammatesVisuals(visualElapsed);
 
+    // Animate running generator fans & enforce <= 5 active Three.js PointLights for electric lights
+    const litLightsDist: Array<{ distSq: number; pt: THREE.PointLight }> = [];
+    for (const st of sim.structures) {
+      const entry = structureVisuals.get(st.id);
+      if (!entry) continue;
+      if (st.kind === 'generator' && st.powered !== false) {
+        const fan = entry.group.getObjectByName('gen-fan');
+        if (fan) fan.rotation.x += dt * 14;
+      } else if (st.kind === 'light') {
+        const pt = entry.group.getObjectByName('electric-point-light') as THREE.PointLight | undefined;
+        if (pt) {
+          if (entry.lit) {
+            const dx = st.x - sim.player.x;
+            const dy = st.y - sim.player.y;
+            const dz = st.z - sim.player.z;
+            litLightsDist.push({ distSq: dx * dx + dy * dy + dz * dz, pt });
+          } else {
+            pt.visible = false;
+          }
+        }
+      }
+    }
+    litLightsDist.sort((a, b) => a.distSq - b.distSq);
+    for (let i = 0; i < litLightsDist.length; i++) {
+      litLightsDist[i].pt.visible = i < 5;
+    }
+
+    // Live dragging 3D copper wire preview while wiring between generator and light
+    if (dragWireMesh) {
+      scene.remove(dragWireMesh);
+      dragWireMesh.geometry.dispose();
+      (dragWireMesh.material as THREE.Material).dispose();
+      dragWireMesh = null;
+    }
+    if (sim.wiringFromId && sim.phase === 'playing') {
+      const srcStruct = sim.structures.find((s) => s.id === sim.wiringFromId);
+      if (srcStruct) {
+        dragWireMesh = createWireMesh(
+          getStructureWireAnchor(srcStruct),
+          new THREE.Vector3(sim.player.x, sim.player.y + 1.15, sim.player.z),
+          isStructureLit(sim, srcStruct.id),
+        );
+        scene.add(dragWireMesh);
+      }
+    }
+
     for (let i = 0; i < dartPool.length; i++) {
       const dm = dartPool[i];
       const dart = sim.darts[i];
@@ -1551,7 +1739,7 @@ export function createForestHorrorEngine(
       buildPreview.visible = false;
     }
 
-    const pGround = groundHeightAt(p.x, p.z);
+    const pGround = getWalkableSurfaceY(sim, p.x, p.z, p.y);
     playerContactShadow.position.set(p.x, pGround + 0.025, p.z);
     const heightAboveGround = Math.max(0, p.y - pGround);
     playerContactShadow.scale.setScalar(Math.max(0.45, 1 - heightAboveGround * 0.2));
@@ -1868,6 +2056,9 @@ export function createForestHorrorEngine(
       } else {
         sim.player.buildMode = !sim.player.buildMode;
       }
+      if (sim.player.buildMode) {
+        sim.player.wireMode = false;
+      }
       if (!sim.player.buildMode) {
         sim.activePrompt = null;
         sim.buildPreviewValid = false;
@@ -1878,6 +2069,28 @@ export function createForestHorrorEngine(
         sim.buildPreviewValid = pose.valid;
         sim.buildPreviewNearRiver = pose.nearRiver;
       }
+      if (isSoftwareGl) renderer.render(scene, camera);
+      pushHud(true);
+    },
+    stepBuildFloor: (delta: number) => {
+      audio.unlock();
+      stepBuildFloorLevel(sim, delta);
+      if (sim.player.buildMode && sim.player.selectedBuildRecipeId) {
+        const pose = getBuildPreviewPose(sim);
+        sim.buildPreviewValid = pose.valid;
+        sim.buildPreviewNearRiver = pose.nearRiver;
+      }
+      if (isSoftwareGl) renderer.render(scene, camera);
+      pushHud(true);
+    },
+    toggleWireMode: () => {
+      audio.unlock();
+      toggleWireMode(sim);
+      if (isSoftwareGl) renderer.render(scene, camera);
+      pushHud(true);
+    },
+    cancelWire: () => {
+      cancelWire(sim);
       if (isSoftwareGl) renderer.render(scene, camera);
       pushHud(true);
     },
@@ -1995,6 +2208,17 @@ export function createForestHorrorEngine(
       renderer.domElement.removeEventListener('touchend', onTouchEndOrCancel);
       renderer.domElement.removeEventListener('touchcancel', onTouchEndOrCancel);
       renderer.domElement.removeEventListener('contextmenu', onContextMenu);
+      if (dragWireMesh) {
+        scene.remove(dragWireMesh);
+        dragWireMesh.geometry.dispose();
+        (dragWireMesh.material as THREE.Material).dispose();
+      }
+      for (const entry of wireVisuals.values()) {
+        scene.remove(entry.mesh);
+        entry.mesh.geometry.dispose();
+        (entry.mesh.material as THREE.Material).dispose();
+      }
+      wireVisuals.clear();
       audio.dispose();
       envTex.dispose();
       renderer.dispose();

@@ -16,6 +16,9 @@ interface GameHudProps {
   onOpenSaves: () => void;
   onInteract: () => void;
   onToggleBuildMode: () => void;
+  onStepBuildFloor: (delta: number) => void;
+  onToggleWireMode: () => void;
+  onCancelWire: () => void;
   onConfirmBuild: () => void;
   onHunt: () => void;
 }
@@ -71,6 +74,9 @@ export const GameHud: FC<GameHudProps> = ({
   onOpenSaves,
   onInteract,
   onToggleBuildMode,
+  onStepBuildFloor,
+  onToggleWireMode,
+  onCancelWire,
   onConfirmBuild,
   onHunt,
 }) => {
@@ -603,14 +609,39 @@ export const GameHud: FC<GameHudProps> = ({
         </div>
       </div>
 
-      {/* Status Toast & Build Mode Floating Bar */}
+      {/* Status Toast, Build Mode & Wire Mode Floating Bar */}
       <div className="fixed bottom-36 sm:bottom-18 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 max-w-[92vw]">
         {hud.buildMode && hud.selectedBuildName && (
           <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 px-3 py-1.5 bg-[#090d14]/95 border-2 border-[#38bdf8] shadow-lg">
             <span className="font-mono-hud text-xs font-bold text-[#bae6fd]">
-              🧱 {hud.selectedBuildName.toUpperCase()}
+              🧱 {hud.selectedBuildName.toUpperCase()} · FLOOR {hud.targetBuildStory + 1} (+{hud.targetBuildStory * 3}M)
               {hud.buildPreviewNearRiver ? ' · 💧 RIVER LINK OK' : ''}
             </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                data-testid="build-floor-down"
+                disabled={hud.targetBuildStory <= 0}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onStepBuildFloor(-1);
+                }}
+                className="px-2 py-1 bg-[#0f172a] hover:bg-[#1e293b] border border-[#38bdf8]/60 disabled:opacity-35 text-[#bae6fd] font-mono-hud text-[10px] font-bold uppercase cursor-pointer"
+              >
+                - FLOOR · PC: [Z]
+              </button>
+              <button
+                type="button"
+                data-testid="build-floor-up"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onStepBuildFloor(1);
+                }}
+                className="px-2 py-1 bg-[#0f172a] hover:bg-[#1e293b] border border-[#38bdf8]/60 text-[#bae6fd] font-mono-hud text-[10px] font-bold uppercase cursor-pointer"
+              >
+                + FLOOR · PC: [X]
+              </button>
+            </div>
             <button
               type="button"
               disabled={!hud.buildPreviewValid}
@@ -631,6 +662,26 @@ export const GameHud: FC<GameHudProps> = ({
               className="px-2 py-1 bg-[#1e293b] hover:bg-[#334155] text-[#cbd5e1] font-mono-hud text-[11px] uppercase cursor-pointer"
             >
               CANCEL · PC: [B] | Mobile: [TAP]
+            </button>
+          </div>
+        )}
+
+        {(hud.wireMode || hud.wiringFromId) && (
+          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 px-3 py-1.5 bg-[#090d14]/95 border-2 border-[#facc15] shadow-lg">
+            <span className="font-mono-hud text-xs font-bold text-[#fef08a]">
+              {hud.wiringFromId
+                ? '⚡ WIRING ACTIVE — WALK TO GENERATOR OR LIGHT & PRESS PC: [E] | Mobile: [USE]'
+                : `🔌 WIRE MODE (${hud.wireCount} LEFT) — PRESS PC: [E] | Mobile: [USE] ON LIGHT OR GENERATOR`}
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onCancelWire();
+              }}
+              className="px-2 py-1 bg-[#1e293b] hover:bg-[#334155] text-[#cbd5e1] font-mono-hud text-[11px] uppercase cursor-pointer"
+            >
+              CANCEL WIRE · PC: [G/ESC] | Mobile: [TAP]
             </button>
           </div>
         )}
@@ -725,6 +776,25 @@ export const GameHud: FC<GameHudProps> = ({
                   }}
                 >
                   🧱 BUILD · PC: [B]
+                </button>
+              )}
+
+              {(hud.wireCount > 0 || hud.lightsCount > 0 || hud.generatorsCount > 0 || hud.creativeMode) && (
+                <button
+                  type="button"
+                  data-testid="toggle-wire-btn"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onToggleWireMode();
+                  }}
+                  className="px-2 py-1.5 sm:px-3 sm:py-2 border font-mono-hud text-[10px] sm:text-xs font-bold tracking-wide cursor-pointer whitespace-nowrap"
+                  style={{
+                    backgroundColor: hud.wireMode ? '#ca8a04' : 'rgba(9, 13, 20, 0.92)',
+                    borderColor: hud.wireMode ? '#fef08a' : '#eab308',
+                    color: '#fefce8',
+                  }}
+                >
+                  🔌 WIRE · PC: [G] ({hud.wireCount}){hud.lightsCount > 0 ? ` · 💡${hud.poweredLightsCount}/${hud.lightsCount}` : ''}
                 </button>
               )}
             </div>

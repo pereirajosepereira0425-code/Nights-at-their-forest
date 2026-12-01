@@ -1,10 +1,12 @@
 import { useState, type FC } from 'react';
-import type { QualityPreset } from '../game/types';
+import type { PcOsMode, QualityPreset } from '../game/types';
 
 interface TitleScreenProps {
   onStart: () => void;
   quality: QualityPreset;
   onToggleQuality: () => void;
+  pcOsMode: PcOsMode;
+  onTogglePcOsMode: () => void;
   creativeMode: boolean;
   onToggleCreative: () => void;
   roomCode: string;
@@ -21,6 +23,8 @@ export const TitleScreen: FC<TitleScreenProps> = ({
   onStart,
   quality,
   onToggleQuality,
+  pcOsMode,
+  onTogglePcOsMode,
   creativeMode,
   onToggleCreative,
   roomCode,
@@ -174,6 +178,19 @@ export const TitleScreen: FC<TitleScreenProps> = ({
             style={{ color: quality === 'high' ? '#93c5fd' : '#fde68a' }}
           >
             QUALITY: {quality === 'high' ? 'HIGH (3D SCANS)' : 'LOW (RETRO)'}
+          </button>
+
+          <button
+            type="button"
+            data-testid="title-toggle-pc-os"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onTogglePcOsMode();
+            }}
+            className="px-3.5 py-2.5 bg-[#0b1018]/92 hover:bg-[#1e293b] border border-[#38bdf8]/50 font-mono-hud text-xs tracking-wider uppercase cursor-pointer"
+            style={{ color: pcOsMode === 'windows10' ? '#7dd3fc' : '#e2e8f0' }}
+          >
+            PC OS: {pcOsMode === 'windows10' ? '📦 VIRTUALBOX VM (x86)' : '🌐 WEBSITE ONLY (CHROME)'}
           </button>
 
           {bestPages > 0 && (
