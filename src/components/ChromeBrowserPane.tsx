@@ -136,7 +136,11 @@ export const ChromeBrowserPane: FC<ChromeBrowserPaneProps> = ({
     }
 
     setAddressInput(normalized);
-    setIframeUrl(normalized);
+    const resolvedIframeSrc =
+      normalized === DEAD_TIMBER_APP_URL && typeof window !== 'undefined'
+        ? `${window.location.origin}/?embedded_pc=1`
+        : normalized;
+    setIframeUrl(resolvedIframeSrc);
     if (useIframe) {
       setMode('iframe');
       setErrorMsg(null);

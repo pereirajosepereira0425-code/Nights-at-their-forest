@@ -42,7 +42,7 @@ export const TitleScreen: FC<TitleScreenProps> = ({
   const [nameInput, setNameInput] = useState(playerName);
 
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-5 sm:p-10">
+    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-5 sm:p-10 overflow-y-auto">
       {/* Upper-left calm negative-space lockup */}
       <div className="max-w-xl pointer-events-auto">
         <div className="flex items-center gap-3 mb-3">
@@ -165,9 +165,9 @@ export const TitleScreen: FC<TitleScreenProps> = ({
               e.currentTarget.blur();
               onOpenComputer();
             }}
-            className="px-4 py-3 bg-[#0f172a]/95 hover:bg-[#1e293b] border-2 border-[#34d399]/75 text-[#d1fae5] font-mono-hud text-xs font-bold tracking-wider uppercase cursor-pointer"
+            className="px-4 py-3 bg-[#065f46]/95 hover:bg-[#047857] border-2 border-[#34d399]/80 text-[#ecfdf5] font-mono-hud text-xs font-bold tracking-wider uppercase cursor-pointer"
           >
-            💻 OPEN COMPUTER
+            💻 OPEN COMPUTER (CHROME / VM)
           </button>
 
           <button
