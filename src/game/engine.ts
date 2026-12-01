@@ -123,6 +123,7 @@ export interface ForestHorrorEngine {
   confirmBuild: () => void;
   closeChest: () => void;
   closeComputer: () => void;
+  setMenuOverlayOpen: (open: boolean) => void;
   transferChest: (chestId: string, itemKey: string, dir: 'deposit' | 'withdraw', amount?: number) => void;
   joinRoom: (roomCode: string, playerName?: string) => void;
   getRunId: () => string;
@@ -803,6 +804,7 @@ export function createForestHorrorEngine(
   let virtualMoveX = 0;
   let virtualMoveY = 0;
   let touchSprint = false;
+  let menuOverlayOpen = false;
   let mouseDragging = false;
   let mouseDownMoved = 0;
   let lastMouseX = 0;
@@ -1057,6 +1059,7 @@ export function createForestHorrorEngine(
   }
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (menuOverlayOpen) return;
     const targetTag = (e.target as HTMLElement | null)?.tagName;
     if (targetTag === 'INPUT' || targetTag === 'TEXTAREA') return;
 
@@ -1909,7 +1912,7 @@ export function createForestHorrorEngine(
       camera.rotation.z += (Math.random() - 0.5) * shake * 0.16;
     }
 
-    if (!(isSoftwareGl && (modalOpen || sim.phase === 'paused'))) {
+    if (!(isSoftwareGl && (modalOpen || menuOverlayOpen || sim.phase === 'paused'))) {
       renderer.render(scene, camera);
     }
     pushHud(false);
@@ -2116,6 +2119,13 @@ export function createForestHorrorEngine(
     closeComputer: () => {
       sim.activeComputerId = null;
       pushHud(true);
+    },
+    setMenuOverlayOpen: (open: boolean) => {
+      menuOverlayOpen = open;
+      if (open) {
+        keysHeld.clear();
+        justPressedQueue.clear();
+      }
     },
     transferChest: (chestId: string, itemKey: string, dir: 'deposit' | 'withdraw', amount = 1) => {
       transferChestItem(sim, chestId, itemKey, dir, amount);

@@ -120,6 +120,7 @@ export default function App() {
   const [boneViewerOpen, setBoneViewerOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [savesOpen, setSavesOpen] = useState(false);
+  const [menuComputerOpen, setMenuComputerOpen] = useState(false);
   const [saveSlots, setSaveSlots] = useState<SaveSlot[]>(() => loadSaveSlots());
   const [pcOsMode, setPcOsMode] = useState<PcOsMode>(() => {
     try {
@@ -175,13 +176,17 @@ export default function App() {
     };
   }, []);
 
-  // Release pointer lock whenever an interactive modal/drawer opens
+  // Release pointer lock and pause engine hotkeys whenever an interactive modal/drawer opens
   useEffect(() => {
-    if (
+    const anyOverlayOpen =
       craftingOpen ||
       boneViewerOpen ||
       downloadOpen ||
       savesOpen ||
+      menuComputerOpen;
+    engineRef.current?.setMenuOverlayOpen(anyOverlayOpen);
+    if (
+      anyOverlayOpen ||
       Boolean(hud.activeChestId) ||
       Boolean(hud.activeComputerId)
     ) {
@@ -189,12 +194,13 @@ export default function App() {
         document.exitPointerLock?.();
       }
     }
-  }, [craftingOpen, boneViewerOpen, downloadOpen, savesOpen, hud.activeChestId, hud.activeComputerId]);
+  }, [craftingOpen, boneViewerOpen, downloadOpen, savesOpen, menuComputerOpen, hud.activeChestId, hud.activeComputerId]);
 
   const openSavesManager = () => {
     setCraftingOpen(false);
     setBoneViewerOpen(false);
     setDownloadOpen(false);
+    setMenuComputerOpen(false);
     setSaveSlots(engineRef.current?.getSaveSlots() ?? loadSaveSlots());
     setSavesOpen(true);
   };
@@ -211,6 +217,7 @@ export default function App() {
         hud.phase === 'playing' &&
         !hud.activeChestId &&
         !hud.activeComputerId &&
+        !menuComputerOpen &&
         !downloadOpen &&
         !savesOpen
       ) {
@@ -223,6 +230,7 @@ export default function App() {
         hud.phase === 'playing' &&
         !hud.activeChestId &&
         !hud.activeComputerId &&
+        !menuComputerOpen &&
         !downloadOpen &&
         !savesOpen
       ) {
@@ -234,6 +242,8 @@ export default function App() {
           setSavesOpen(false);
         } else if (downloadOpen) {
           setDownloadOpen(false);
+        } else if (menuComputerOpen) {
+          setMenuComputerOpen(false);
         } else if (hud.activeComputerId) {
           engineRef.current?.closeComputer();
         } else if (boneViewerOpen) {
@@ -246,7 +256,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.phase, hud.activeChestId, hud.activeComputerId, craftingOpen, boneViewerOpen, downloadOpen, savesOpen]);
+  }, [hud.phase, hud.activeChestId, hud.activeComputerId, craftingOpen, boneViewerOpen, downloadOpen, savesOpen, menuComputerOpen]);
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-[#06080b]">
@@ -263,6 +273,7 @@ export default function App() {
             setTouchSprint(false);
             setCraftingOpen(false);
             setBoneViewerOpen(false);
+            setMenuComputerOpen(false);
             engineRef.current?.start();
           }}
           quality={hud.quality}
@@ -276,6 +287,11 @@ export default function App() {
           onJoinRoom={(code, name) => engineRef.current?.joinRoom(code, name)}
           onOpenDownload={() => setDownloadOpen(true)}
           onOpenSaves={openSavesManager}
+          onOpenComputer={() => {
+            setSavesOpen(false);
+            setDownloadOpen(false);
+            setMenuComputerOpen(true);
+          }}
           saveCount={saveSlots.length}
           bestPages={hud.bestPages}
           bestTimeSeconds={hud.bestTimeSeconds}
@@ -408,12 +424,14 @@ export default function App() {
             setTouchSprint(false);
             setCraftingOpen(false);
             setBoneViewerOpen(false);
+            setMenuComputerOpen(false);
             engineRef.current?.restart();
           }}
           onReturnToTitle={() => {
             setTouchSprint(false);
             setCraftingOpen(false);
             setBoneViewerOpen(false);
+            setMenuComputerOpen(false);
             engineRef.current?.returnToTitle();
           }}
           onToggleQuality={() => engineRef.current?.toggleQuality()}
@@ -421,7 +439,28 @@ export default function App() {
           onJoinRoom={(code, name) => engineRef.current?.joinRoom(code, name)}
           onOpenDownload={() => setDownloadOpen(true)}
           onOpenSaves={openSavesManager}
+          onOpenComputer={() => {
+            setSavesOpen(false);
+            setDownloadOpen(false);
+            setMenuComputerOpen(true);
+          }}
           saveCount={saveSlots.length}
+        />
+      )}
+
+      {menuComputerOpen && !hud.activeComputerId && (
+        <ChromeComputerModal
+          hud={hud}
+          pcOsMode={pcOsMode}
+          menuMode
+          onTogglePcOsMode={togglePcOsMode}
+          onOpenCrafting={() => {
+            setMenuComputerOpen(false);
+            if (hud.phase === 'playing') {
+              setCraftingOpen(true);
+            }
+          }}
+          onClose={() => setMenuComputerOpen(false)}
         />
       )}
 

@@ -7,6 +7,7 @@ import { Windows10Emulator } from './Windows10Emulator';
 interface ChromeComputerModalProps {
   hud: HudSnapshot;
   pcOsMode: PcOsMode;
+  menuMode?: boolean;
   onTogglePcOsMode: () => void;
   onOpenCrafting: () => void;
   onClose: () => void;
@@ -15,12 +16,13 @@ interface ChromeComputerModalProps {
 export const ChromeComputerModal: FC<ChromeComputerModalProps> = ({
   hud,
   pcOsMode,
+  menuMode = false,
   onTogglePcOsMode,
   onOpenCrafting,
   onClose,
 }) => {
-  const hasKeyboard = hud.creativeMode || (hud.craftedCounts['rec_chrome_keyboard'] ?? 0) > 0;
-  const hasMouse = hud.creativeMode || (hud.craftedCounts['rec_chrome_mouse'] ?? 0) > 0;
+  const hasKeyboard = menuMode || hud.creativeMode || (hud.craftedCounts['rec_chrome_keyboard'] ?? 0) > 0;
+  const hasMouse = menuMode || hud.creativeMode || (hud.craftedCounts['rec_chrome_mouse'] ?? 0) > 0;
   const activeStruct = hud.structures.find((s) => s.id === hud.activeComputerId);
   const setup = getPcSetupProfile(activeStruct?.recipeId);
 

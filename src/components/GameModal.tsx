@@ -13,6 +13,7 @@ interface GameModalProps {
   onJoinRoom: (roomCode: string, playerName?: string) => void;
   onOpenDownload: () => void;
   onOpenSaves: () => void;
+  onOpenComputer: () => void;
   saveCount: number;
 }
 
@@ -28,6 +29,7 @@ export const GameModal: FC<GameModalProps> = ({
   onJoinRoom,
   onOpenDownload,
   onOpenSaves,
+  onOpenComputer,
   saveCount,
 }) => {
   const [roomInput, setRoomInput] = useState(hud.roomCode);
@@ -39,7 +41,7 @@ export const GameModal: FC<GameModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#04060a]/82 p-4">
-      <div className="w-full max-w-md bg-[#0b1017] border-2 border-[#475569] shadow-[0_14px_40px_rgba(0,0,0,0.9)] p-6">
+      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-[#0b1017] border-2 border-[#475569] shadow-[0_14px_40px_rgba(0,0,0,0.9)] p-6">
         <div className="flex items-center justify-between border-b border-[#1e293b] pb-3 mb-4">
           <div>
             <div className="font-mono-hud text-[11px] tracking-[0.22em] text-[#94a3b8] uppercase">
@@ -148,6 +150,18 @@ export const GameModal: FC<GameModalProps> = ({
             className="w-full py-2.5 bg-[#0284c7] hover:bg-[#0ea5e9] text-[#f8fafc] font-mono-hud text-xs font-bold tracking-wider uppercase border border-[#7dd3fc]/40 cursor-pointer"
           >
             💾 SAVE / LOAD SLOTS ({saveCount})
+          </button>
+
+          <button
+            type="button"
+            data-testid="open-computer-menu"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenComputer();
+            }}
+            className="w-full py-2.5 bg-[#065f46] hover:bg-[#047857] text-[#ecfdf5] font-mono-hud text-xs font-bold tracking-wider uppercase border border-[#34d399]/50 cursor-pointer"
+          >
+            💻 OPEN COMPUTER (CHROME / VM)
           </button>
 
           <button

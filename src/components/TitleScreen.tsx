@@ -14,6 +14,7 @@ interface TitleScreenProps {
   onJoinRoom: (roomCode: string, playerName?: string) => void;
   onOpenDownload: () => void;
   onOpenSaves: () => void;
+  onOpenComputer: () => void;
   saveCount: number;
   bestPages: number;
   bestTimeSeconds: number | null;
@@ -32,6 +33,7 @@ export const TitleScreen: FC<TitleScreenProps> = ({
   onJoinRoom,
   onOpenDownload,
   onOpenSaves,
+  onOpenComputer,
   saveCount,
   bestPages,
   bestTimeSeconds,
@@ -154,6 +156,18 @@ export const TitleScreen: FC<TitleScreenProps> = ({
             className="px-4 py-3 bg-[#0f172a]/95 hover:bg-[#1e293b] border-2 border-[#38bdf8]/75 text-[#e0f2fe] font-mono-hud text-xs font-bold tracking-wider uppercase cursor-pointer"
           >
             💾 SAVES / LOAD ({saveCount})
+          </button>
+
+          <button
+            type="button"
+            data-testid="open-computer-title"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenComputer();
+            }}
+            className="px-4 py-3 bg-[#0f172a]/95 hover:bg-[#1e293b] border-2 border-[#34d399]/75 text-[#d1fae5] font-mono-hud text-xs font-bold tracking-wider uppercase cursor-pointer"
+          >
+            💻 OPEN COMPUTER
           </button>
 
           <button
