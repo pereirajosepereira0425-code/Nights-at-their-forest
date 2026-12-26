@@ -290,7 +290,7 @@ test('infinite wilderness allows walking past main sector and dynamically stream
   assert.ok(shifted.loadedKeys.length > 0, 'New chunks around player should load');
 });
 
-test('creative mode grants invincibility and unlocks all 450 materials and 1000 craftables', () => {
+test('creative mode grants invincibility and unlocks all 450 materials and 50,000 craftables cleanly', () => {
   const state = createInitialSimulationState(0, null, []);
   state.phase = 'playing';
   toggleCreativeMode(state, true);
@@ -299,6 +299,10 @@ test('creative mode grants invincibility and unlocks all 450 materials and 1000 
   assert.equal(state.inventory[MATERIALS_CATALOG[0].id], 999);
   assert.equal(state.craftedCounts['rec_starter_chrome_computer'], 99);
   assert.equal(state.craftedCounts['rec_med_defibrillator'], 99);
+  assert.ok(
+    Object.keys(state.craftedCounts).length < 100,
+    'Creative mode must not dump 50,000 keys into craftedCounts save state',
+  );
 
   const hpBefore = state.player.hp;
   applyPlayerDamage(state, 3, 10, 10, []);

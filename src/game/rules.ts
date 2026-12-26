@@ -1,5 +1,5 @@
 import { MATERIALS_BY_CATEGORY, MATERIALS_CATALOG } from './catalogMaterials';
-import { RECIPES_BY_ID, RECIPES_CATALOG } from './catalogRecipes';
+import { RECIPES_BY_ID, RECIPES_CATALOG, STARTER_RECIPE_IDS } from './catalogRecipes';
 import { generateInfiniteChunk, getDesiredOuterChunkCoords } from './chunkGenerator';
 import {
   activateCorpseState,
@@ -655,8 +655,10 @@ export function toggleCreativeMode(state: SimulationState, forceState?: boolean)
     for (const mat of MATERIALS_CATALOG) {
       state.inventory[mat.id] = Math.max(999, state.inventory[mat.id] ?? 0);
     }
-    for (const rec of RECIPES_CATALOG) {
-      state.craftedCounts[rec.id] = Math.max(99, state.craftedCounts[rec.id] ?? 0);
+    // Unlock starter handcrafted recipes in craftedCounts so saves stay tiny;
+    // Creative Mode already grants unlimited direct crafting/use/placement of all 50,000 recipes.
+    for (const id of STARTER_RECIPE_IDS) {
+      state.craftedCounts[id] = Math.max(99, state.craftedCounts[id] ?? 0);
     }
     const p = state.player;
     p.hp = p.maxHp;
@@ -686,7 +688,7 @@ export function toggleCreativeMode(state: SimulationState, forceState?: boolean)
     state.staticIntensity = 0;
     setToast(
       state,
-      `✨ CREATIVE MODE: ON — INVINCIBLE, ENEMIES IGNORE YOU & ALL ${MATERIALS_CATALOG.length + RECIPES_CATALOG.length} ITEMS UNLOCKED!`,
+      `✨ CREATIVE MODE: ON — INVINCIBLE, ENEMIES IGNORE YOU & ALL ${(MATERIALS_CATALOG.length + RECIPES_CATALOG.length).toLocaleString()} ITEMS UNLOCKED!`,
     );
   } else {
     setToast(state, '🌲 SURVIVAL MODE RESTORED — MORTAL NEEDS & TRAUMA ACTIVE');
@@ -775,7 +777,14 @@ export function useOrEquipCraftedItem(
   if (owned <= 0 && !state.creativeMode) return { ok: false, message: 'None crafted' };
 
   if (rec.medicalTool) {
-    const res = useMedicalTool(state, rec.medicalTool, undefined, 'self');
+    const res = useMedicalTool(state, rec.medicalTool, undefined, 'self', recipeId);
+    if (res.ok) {
+      const p = state.player;
+      if (rec.healHp) p.hp = Math.min(p.maxHp, p.hp + Math.min(rec.healHp, 2));
+      if (rec.restoreThirst) p.thirst = Math.min(100, p.thirst + rec.restoreThirst);
+      if (rec.restoreEnergy) p.energy = Math.min(100, p.energy + rec.restoreEnergy);
+      if (rec.restoreSanity) p.sanity = Math.min(100, p.sanity + rec.restoreSanity);
+    }
     return { ok: res.ok, message: res.message };
   }
 
@@ -823,13 +832,14 @@ export function useMedicalTool(
   toolId: MedicalToolId,
   partId?: BodyPartId,
   targetRemoteId = 'self',
+  sourceRecipeId?: string,
 ): {
   ok: boolean;
   message: string;
   events: SimEvent[];
   forwardedAction?: { toolId: MedicalToolId; targetId: string; partId?: BodyPartId };
 } {
-  const recipeId = `rec_med_${toolId}`;
+  const recipeId = sourceRecipeId ?? `rec_med_${toolId}`;
   const owned = state.craftedCounts[recipeId] ?? 0;
   if (owned <= 0 && !state.creativeMode) {
     const msg = `NEED ${toolId.replace('_', ' ').toUpperCase()} — CRAFT IN WORKBENCH (PC: [C] | Mobile: [CRAFT])`;
@@ -1810,8 +1820,8 @@ export function stepSimulation(
       if (p.stamina === 0) p.staminaExhausted = true;
     } else {
       const vitalityMult = p.hunger < 20 || p.thirst < 20 ? 0.55 : 1;
-      const anatomyMods = computeAnatomyModifiers(p.anatomy);
-      const regenRate = (p.isMoving ? 11 : 19) * vitalityMult * anatomyMods.staminaRegenMult;
+      const frameAnatomyMods = computeAnatomyModifiers(p.anatomy);
+      const regenRate = (p.isMoving ? 11 : 19) * vitalityMult * frameAnatomyMods.staminaRegenMult;
       p.stamina = Math.min(p.maxStamina, p.stamina + dt * regenRate);
       if (p.staminaExhausted && p.stamina >= 25) {
         p.staminaExhausted = false;

@@ -28,7 +28,7 @@ interface BoneViewerModalProps {
   onRepairAnatomyPart?: (partIndex: number, amount?: number) => void;
   onScrubCorpse?: (targetSeconds: number) => void;
   onResetCorpse?: () => void;
-  onOpenCrafting: () => void;
+  onOpenCrafting: (category?: 'medical') => void;
   onClose: () => void;
 }
 
@@ -300,7 +300,7 @@ export const BoneViewerModal: FC<BoneViewerModalProps> = ({
                 type="button"
                 onClick={() => {
                   onClose();
-                  onOpenCrafting();
+                  onOpenCrafting('medical');
                 }}
                 className="px-3 py-1.5 bg-[#0f172a] hover:bg-[#1e293b] border border-[#f59e0b]/60 font-mono-hud text-xs font-bold text-[#fde68a] cursor-pointer"
               >

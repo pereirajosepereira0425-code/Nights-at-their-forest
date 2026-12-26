@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { BoneViewerModal } from './components/BoneViewerModal';
 import { ChestModal } from './components/ChestModal';
 import { ChromeComputerModal } from './components/ChromeComputerModal';
-import { CraftingDrawer } from './components/CraftingDrawer';
+import { CraftingDrawer, type CraftFilterCategory } from './components/CraftingDrawer';
 import { DownloadAppModal } from './components/DownloadAppModal';
 import { GameHud } from './components/GameHud';
 import { GameModal } from './components/GameModal';
@@ -124,6 +124,7 @@ export default function App() {
   const [mobileControlsEnabled, setMobileControlsEnabled] = useState<boolean>(detectTouchViewport);
   const [touchSprint, setTouchSprint] = useState(false);
   const [craftingOpen, setCraftingOpen] = useState(false);
+  const [craftingInitialCat, setCraftingInitialCat] = useState<CraftFilterCategory>('all');
   const [boneViewerOpen, setBoneViewerOpen] = useState(false);
   const [boneViewerTab, setBoneViewerTab] = useState<'skeleton' | 'parts' | 'corpse'>('skeleton');
   const [downloadOpen, setDownloadOpen] = useState(false);
@@ -231,6 +232,7 @@ export default function App() {
       ) {
         e.preventDefault();
         setBoneViewerOpen(false);
+        setCraftingInitialCat('all');
         setCraftingOpen((prev) => !prev);
       } else if (
         e.code === 'KeyK' &&
@@ -244,6 +246,7 @@ export default function App() {
       ) {
         e.preventDefault();
         setCraftingOpen(false);
+        setBoneViewerTab('skeleton');
         setBoneViewerOpen((prev) => !prev);
       } else if (e.code === 'Escape' && !e.repeat) {
         if (savesOpen) {
@@ -329,10 +332,12 @@ export default function App() {
             onToggleCreative={() => engineRef.current?.toggleCreativeMode()}
             onOpenCrafting={() => {
               setBoneViewerOpen(false);
+              setCraftingInitialCat('all');
               setCraftingOpen(true);
             }}
             onOpenBoneViewer={() => {
               setCraftingOpen(false);
+              setBoneViewerTab('skeleton');
               setBoneViewerOpen(true);
             }}
             onOpenSaves={openSavesManager}
@@ -368,7 +373,10 @@ export default function App() {
                 }}
                 onInteract={() => engineRef.current?.triggerInteract()}
                 onOpenCrafting={() => setCraftingOpen(true)}
-                onOpenBoneViewer={() => setBoneViewerOpen(true)}
+                onOpenBoneViewer={() => {
+                  setBoneViewerTab('skeleton');
+                  setBoneViewerOpen(true);
+                }}
                 onHunt={() => engineRef.current?.triggerHunt()}
                 onConfirmBuild={() => engineRef.current?.confirmBuild()}
               />
@@ -377,6 +385,7 @@ export default function App() {
           {craftingOpen && (
             <CraftingDrawer
               hud={hud}
+              initialCategory={craftingInitialCat}
               onCraft={(recipeId) => engineRef.current?.craftRecipe(recipeId)}
               onUseOrEquip={(recipeId) => engineRef.current?.useOrEquipItem(recipeId)}
               onClose={() => setCraftingOpen(false)}
@@ -397,7 +406,10 @@ export default function App() {
               onRepairAnatomyPart={(idx, amt) => engineRef.current?.repairAnatomyPart(idx, amt)}
               onScrubCorpse={(sec) => engineRef.current?.scrubCorpsePreview(sec)}
               onResetCorpse={() => engineRef.current?.resetCorpsePreview()}
-              onOpenCrafting={() => setCraftingOpen(true)}
+              onOpenCrafting={(cat) => {
+                setCraftingInitialCat(cat ?? 'all');
+                setCraftingOpen(true);
+              }}
               onClose={() => setBoneViewerOpen(false)}
             />
           )}
@@ -479,7 +491,10 @@ export default function App() {
           onRepairAnatomyPart={(idx, amt) => engineRef.current?.repairAnatomyPart(idx, amt)}
           onScrubCorpse={(sec) => engineRef.current?.scrubCorpsePreview(sec)}
           onResetCorpse={() => engineRef.current?.resetCorpsePreview()}
-          onOpenCrafting={() => setCraftingOpen(true)}
+          onOpenCrafting={(cat) => {
+            setCraftingInitialCat(cat ?? 'all');
+            setCraftingOpen(true);
+          }}
           onClose={() => setBoneViewerOpen(false)}
         />
       )}

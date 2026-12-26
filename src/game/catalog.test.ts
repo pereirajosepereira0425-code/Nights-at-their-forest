@@ -9,6 +9,7 @@ import {
   placeStructure,
   stepSimulation,
   transferChestItem,
+  useOrEquipCraftedItem,
 } from './rules';
 import type { InputState } from './types';
 import { riverCenterXAtZ } from './worldData';
@@ -29,16 +30,28 @@ function emptyInput(): InputState {
   };
 }
 
-test('catalog contains 450 unique usable materials and 1000 valid craftables', () => {
+test('catalog contains 450 unique usable materials and 50,000 valid craftables (14k food, 10k medical)', () => {
   assert.equal(MATERIALS_CATALOG.length, 450);
   const matIds = new Set(MATERIALS_CATALOG.map((m) => m.id));
   assert.equal(matIds.size, 450, 'All 450 material IDs must be unique');
 
-  assert.equal(RECIPES_CATALOG.length, 1000);
-  const recIds = new Set(RECIPES_CATALOG.map((r) => r.id));
-  assert.equal(recIds.size, 1000, 'All 1000 craftable recipe IDs must be unique');
+  assert.equal(RECIPES_CATALOG.length, 50_000);
+  const recIds = new Set<string>();
+  const foodNames = new Set<string>();
+  const medNames = new Set<string>();
+  let foodCount = 0;
+  let medCount = 0;
 
   for (const rec of RECIPES_CATALOG) {
+    assert.equal(recIds.has(rec.id), false, `Duplicate recipe ID: ${rec.id}`);
+    recIds.add(rec.id);
+    if (rec.category === 'food') {
+      foodCount++;
+      foodNames.add(rec.name);
+    } else if (rec.category === 'medical') {
+      medCount++;
+      medNames.add(rec.name);
+    }
     assert.ok(rec.ingredients.length >= 1, `Recipe ${rec.id} must have ingredients`);
     for (const ing of rec.ingredients) {
       assert.ok(
@@ -48,6 +61,59 @@ test('catalog contains 450 unique usable materials and 1000 valid craftables', (
       assert.ok(ing.count > 0);
     }
   }
+
+  assert.equal(foodCount, 14_000, 'Should have exactly 14,000 food recipes');
+  assert.equal(medCount, 10_000, 'Should have exactly 10,000 medical recipes');
+  assert.equal(foodNames.size, 14_000, 'All 14,000 food recipe names must be unique');
+  assert.equal(medNames.size, 10_000, 'All 10,000 medical recipe names must be unique');
+});
+
+test('generated food and medical items among the 50,000 catalog can be crafted and used in survival mode', () => {
+  const state = createInitialSimulationState(0, null, []);
+  state.phase = 'playing';
+
+  const genFood = RECIPES_BY_ID.get('rec_food_8888')!;
+  const genMed = RECIPES_BY_ID.get('rec_medical_7777')!;
+  assert.ok(genFood && genFood.category === 'food');
+  assert.ok(genMed && genMed.category === 'medical' && genMed.medicalTool);
+
+  for (const rec of [genFood, genMed]) {
+    for (const ing of rec.ingredients) {
+      state.inventory[ing.materialId] = (state.inventory[ing.materialId] ?? 0) + ing.count;
+    }
+    assert.equal(craftItem(state, rec.id).ok, true, `Must craft ${rec.id}`);
+  }
+
+  state.player.hunger = 20;
+  state.player.thirst = 20;
+  state.player.energy = 20;
+  const foodUse = useOrEquipCraftedItem(state, genFood.id);
+  assert.equal(foodUse.ok, true);
+  assert.ok(
+    state.player.hunger > 20 || state.player.thirst > 20 || state.player.energy > 20,
+    'Generated food must restore vitals',
+  );
+  assert.equal(state.craftedCounts[genFood.id], 0);
+
+  state.player.hp = 2;
+  state.player.bloodPct = 65;
+  state.player.bodyParts.leftLeg.torn = true;
+  const medUse = useOrEquipCraftedItem(state, genMed.id);
+  assert.equal(medUse.ok, true, `Generated medical item should work: ${medUse.message}`);
+  assert.equal(state.craftedCounts[genMed.id], 0);
+
+  const genBandage = RECIPES_CATALOG.find(
+    (r) => r.category === 'medical' && r.id.startsWith('rec_medical_') && r.medicalTool === 'bandage',
+  )!;
+  assert.ok(genBandage);
+  for (const ing of genBandage.ingredients) {
+    state.inventory[ing.materialId] = (state.inventory[ing.materialId] ?? 0) + ing.count;
+  }
+  assert.equal(craftItem(state, genBandage.id).ok, true);
+  state.player.bodyParts.leftArm.bleeding = true;
+  const bUse = useOrEquipCraftedItem(state, genBandage.id);
+  assert.equal(bUse.ok, true, `Generated bandage should stop bleeding: ${bUse.message}`);
+  assert.equal(state.craftedCounts[genBandage.id], 0);
 });
 
 test('snow weather causes frostbite away from fire and warms up near campfire', () => {
@@ -312,6 +378,6 @@ test('catalog includes multi-floor building parts, generators, electric lights, 
   assert.equal(pole?.placeableKind, 'light');
   assert.equal(wire?.isWireTool, true);
   assert.ok((wire?.craftYield ?? 1) >= 2, 'Power wire recipe should craft multiple wire spools');
-  assert.equal(RECIPES_CATALOG.length, 1000);
+  assert.equal(RECIPES_CATALOG.length, 50_000);
 });
 

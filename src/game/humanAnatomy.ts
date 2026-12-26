@@ -1058,6 +1058,21 @@ export function damageRegionAnatomy(
   return hitIndices;
 }
 
+const _keywordIndexCache = new Map<string, number[]>();
+
+function getKeywordMatchingIndices(needle: string, maxTargets: number): number[] {
+  const key = `${needle}:${maxTargets}`;
+  const cached = _keywordIndexCache.get(key);
+  if (cached) return cached;
+  const all = getAllAnatomyParts();
+  const hits: number[] = [];
+  for (let i = 0; i < all.length && hits.length < maxTargets; i++) {
+    if (all[i].name.toLowerCase().includes(needle)) hits.push(i);
+  }
+  _keywordIndexCache.set(key, hits);
+  return hits;
+}
+
 export function applySystemStress(
   anatomy: PlayerAnatomyState,
   matcher: AnatomySystemId | readonly string[],
@@ -1083,16 +1098,17 @@ export function applySystemStress(
     return;
   }
 
-  const needles = matcher.map((m) => m.toLowerCase());
-  for (let i = 0; i < all.length && touched < maxTargets; i++) {
-    const low = all[i].name.toLowerCase();
-    if (needles.some((n) => low.includes(n))) {
-      const cur = getPartRuntimeState(anatomy, i);
+  for (const m of matcher) {
+    if (touched >= maxTargets) break;
+    const indices = getKeywordMatchingIndices(m.toLowerCase(), maxTargets - touched);
+    for (const idx of indices) {
+      if (touched >= maxTargets) break;
+      const cur = getPartRuntimeState(anatomy, idx);
       const nextHp = Math.max(5, Math.min(100, cur.hp + deltaHp));
       if (nextHp < 99.5) {
-        setPartEntry(anatomy, i, nextHp, inferStatusForDamage(all[i], nextHp, cause), cause);
+        setPartEntry(anatomy, idx, nextHp, inferStatusForDamage(all[idx], nextHp, cause), cause);
       } else if (cur.hp < 100) {
-        setPartEntry(anatomy, i, 100, 'intact');
+        setPartEntry(anatomy, idx, 100, 'intact');
       }
       touched++;
     }
@@ -1288,8 +1304,20 @@ function applyPostMortemPartEffects(anatomy: PlayerAnatomyState): void {
   }
 }
 
-export function updateCorpsePhysiology(anatomy: PlayerAnatomyState, ambientTempC = 12): void {
+export function updateCorpsePhysiology(
+  anatomy: PlayerAnatomyState,
+  ambientTempC = 12,
+  forcePartsRefresh = true,
+): void {
   const c = anatomy.corpse;
+  const prevStage = c.stage;
+  const prevLivor = c.livorMortisPct;
+  const prevRigor = c.rigorMortisPct;
+  const prevAuto = c.autolysisPct;
+  const prevPutre = c.putrefactionPct;
+  const prevSkel = c.skeletonizationPct;
+  const prevSoul = c.soulDeparturePct;
+
   c.ambientTempC = ambientTempC;
   const sec = Math.max(0, c.timeSinceDeathSec);
   const hours = sec / 3600;
@@ -1327,7 +1355,20 @@ export function updateCorpsePhysiology(anatomy: PlayerAnatomyState, ambientTempC
   c.soulDeparturePct = Math.round(Math.max(0, Math.min(100, (sec / 600) * 100)));
 
   c.stage = computeCorpseStage(sec * tempFactor);
-  applyPostMortemPartEffects(anatomy);
+
+  // Only rewrite all 2,182 part entries when the stage or a rounded post-mortem percentage actually changes
+  const changed =
+    forcePartsRefresh ||
+    c.stage !== prevStage ||
+    c.livorMortisPct !== prevLivor ||
+    c.rigorMortisPct !== prevRigor ||
+    c.autolysisPct !== prevAuto ||
+    c.putrefactionPct !== prevPutre ||
+    c.skeletonizationPct !== prevSkel ||
+    c.soulDeparturePct !== prevSoul;
+  if (changed) {
+    applyPostMortemPartEffects(anatomy);
+  }
 }
 
 export function activateCorpseState(
@@ -1344,7 +1385,7 @@ export function activateCorpseState(
     stage: 'fresh',
     soulDeparturePct: 100,
   };
-  updateCorpsePhysiology(anatomy, ambientTempC);
+  updateCorpsePhysiology(anatomy, ambientTempC, true);
 }
 
 export function stepCorpseDecomposition(
@@ -1354,7 +1395,7 @@ export function stepCorpseDecomposition(
 ): void {
   if (!anatomy.corpse.isCorpse || dt <= 0) return;
   anatomy.corpse.timeSinceDeathSec += dt;
-  updateCorpsePhysiology(anatomy, ambientTempC);
+  updateCorpsePhysiology(anatomy, ambientTempC, false);
 }
 
 export function scrubCorpseTime(

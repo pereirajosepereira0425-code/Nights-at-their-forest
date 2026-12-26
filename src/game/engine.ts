@@ -738,6 +738,15 @@ export function createForestHorrorEngine(
   let lastStructCount = sim.structures.length;
   let lastRemoteCount = sim.remotePlayers.length;
   let lastToast: string | null = sim.statusToast;
+  let anatomySnapVersion = -1;
+  let cachedAnatomyTotal = sim.player.anatomy.totalParts;
+  let cachedAnatomyDamaged = 0;
+  let cachedAnatomyVital = 0;
+  let cachedAnatomyMap: typeof sim.player.anatomy.parts = {};
+  let cachedCorpseStage = sim.player.anatomy.corpse.stage;
+  let cachedCorpseSec = Math.floor(sim.player.anatomy.corpse.timeSinceDeathSec);
+  let lastAnatomyKeyCount = 0;
+  let lastAnatomyLastIdx = sim.player.anatomy.lastDamagedPartIndex;
   let lastWeather: WeatherKind = sim.weather;
 
   function addColliderForStructure(st: (typeof sim.structures)[number]): void {
@@ -969,12 +978,32 @@ export function createForestHorrorEngine(
         rightLeg: { ...sim.player.bodyParts.rightLeg },
       },
       ...(() => {
-        const summary = getAnatomySummary(sim.player.anatomy);
+        const keyCount = Object.keys(sim.player.anatomy.parts).length;
+        const corpseSec = Math.floor(sim.player.anatomy.corpse.timeSinceDeathSec);
+        const needsRefresh =
+          force ||
+          anatomySnapVersion < 0 ||
+          keyCount !== lastAnatomyKeyCount ||
+          sim.player.anatomy.lastDamagedPartIndex !== lastAnatomyLastIdx ||
+          sim.player.anatomy.corpse.stage !== cachedCorpseStage ||
+          corpseSec !== cachedCorpseSec;
+        if (needsRefresh) {
+          anatomySnapVersion++;
+          lastAnatomyKeyCount = keyCount;
+          lastAnatomyLastIdx = sim.player.anatomy.lastDamagedPartIndex;
+          cachedCorpseStage = sim.player.anatomy.corpse.stage;
+          cachedCorpseSec = corpseSec;
+          const summary = getAnatomySummary(sim.player.anatomy);
+          cachedAnatomyTotal = summary.totalParts;
+          cachedAnatomyDamaged = summary.damagedCount;
+          cachedAnatomyVital = summary.vitalDamagedCount;
+          cachedAnatomyMap = { ...sim.player.anatomy.parts };
+        }
         return {
-          anatomyTotalParts: summary.totalParts,
-          anatomyDamagedCount: summary.damagedCount,
-          anatomyVitalDamagedCount: summary.vitalDamagedCount,
-          anatomyDamagedMap: { ...sim.player.anatomy.parts },
+          anatomyTotalParts: cachedAnatomyTotal,
+          anatomyDamagedCount: cachedAnatomyDamaged,
+          anatomyVitalDamagedCount: cachedAnatomyVital,
+          anatomyDamagedMap: cachedAnatomyMap,
           anatomyCorpseState: { ...sim.player.anatomy.corpse },
           anatomyLastDamagedPartIndex: sim.player.anatomy.lastDamagedPartIndex,
         };

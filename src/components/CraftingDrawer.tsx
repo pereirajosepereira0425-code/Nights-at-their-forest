@@ -1,30 +1,35 @@
 import { useMemo, useState, type FC } from 'react';
 import { MATERIALS_BY_ID, MATERIALS_CATALOG } from '../game/catalogMaterials';
-import { RECIPES_CATALOG } from '../game/catalogRecipes';
+import { RECIPE_SEARCH_INDEX, RECIPES_CATALOG } from '../game/catalogRecipes';
 import type { HudSnapshot, MaterialCategory, RecipeCategory } from '../game/types';
+
+export type CraftFilterCategory = RecipeCategory | 'all' | 'computer' | 'floors';
 
 interface CraftingDrawerProps {
   hud: HudSnapshot;
+  initialCategory?: CraftFilterCategory;
   onCraft: (recipeId: string) => void;
   onUseOrEquip: (recipeId: string) => void;
   onClose: () => void;
 }
 
-const RECIPE_CATS: Array<{ id: RecipeCategory | 'all' | 'computer' | 'floors'; label: string }> = [
+const RECIPES_PER_PAGE = 48;
+
+const RECIPE_CATS: Array<{ id: CraftFilterCategory; label: string }> = [
   { id: 'all', label: 'ALL' },
+  { id: 'medical', label: '🩺 MEDICAL' },
+  { id: 'food', label: '🍖 FOOD' },
+  { id: 'water', label: '💧 WATER' },
   { id: 'power', label: '⚡ POWER & LIGHTS' },
   { id: 'floors', label: '🏢 FLOORS & STAIRS' },
   { id: 'computer', label: '💻 PC SETUPS' },
-  { id: 'medical', label: '🩺 MEDICAL' },
-  { id: 'weapon', label: 'WEAPONS' },
+  { id: 'weapon', label: '⚔️ WEAPONS' },
   { id: 'wall', label: '🧱 WALLS & FLOORS' },
-  { id: 'chest', label: 'CHESTS' },
-  { id: 'water', label: 'WATER / PURIFIER' },
-  { id: 'food', label: 'FOOD' },
-  { id: 'trap', label: 'TRAPS' },
-  { id: 'torch', label: 'TORCHES' },
-  { id: 'gear', label: 'GEAR' },
-  { id: 'tool', label: 'TOOLS' },
+  { id: 'chest', label: '📦 CHESTS' },
+  { id: 'trap', label: '🪤 TRAPS' },
+  { id: 'torch', label: '🔥 TORCHES' },
+  { id: 'gear', label: '🎒 GEAR' },
+  { id: 'tool', label: '🛠️ TOOLS' },
 ];
 
 const MAT_CATS: Array<{ id: MaterialCategory | 'all'; label: string }> = [
@@ -43,39 +48,71 @@ const MAT_CATS: Array<{ id: MaterialCategory | 'all'; label: string }> = [
 
 export const CraftingDrawer: FC<CraftingDrawerProps> = ({
   hud,
+  initialCategory = 'all',
   onCraft,
   onUseOrEquip,
   onClose,
 }) => {
   const [tab, setTab] = useState<'craft' | 'materials'>('craft');
-  const [recipeCat, setRecipeCat] = useState<RecipeCategory | 'all' | 'computer' | 'floors'>('all');
+  const [recipeCat, setRecipeCat] = useState<CraftFilterCategory>(initialCategory);
   const [matCat, setMatCat] = useState<MaterialCategory | 'all'>('all');
   const [search, setSearch] = useState('');
   const [onlyCraftable, setOnlyCraftable] = useState(false);
+  const [tierFilter, setTierFilter] = useState<0 | 1 | 2 | 3 | 4>(0);
+  const [page, setPage] = useState(0);
 
-  const filteredRecipes = useMemo(() => {
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {
+      all: RECIPES_CATALOG.length,
+      computer: 0,
+      floors: 0,
+    };
+    for (const rec of RECIPES_CATALOG) {
+      counts[rec.category] = (counts[rec.category] ?? 0) + 1;
+      if (rec.placeableKind === 'computer') counts.computer++;
+      if (rec.placeableKind === 'floor' || rec.placeableKind === 'stairs' || rec.placeableKind === 'pillar') {
+        counts.floors++;
+      }
+    }
+    return counts;
+  }, []);
+
+  // Fast base filter over 50,000 recipes — decoupled from inventory ticks when onlyCraftable is off.
+  const baseFilteredRecipes = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = RECIPES_CATALOG.filter((rec) => {
+    const out = [];
+    for (let i = 0; i < RECIPES_CATALOG.length; i++) {
+      const rec = RECIPES_CATALOG[i];
       if (recipeCat === 'computer') {
-        if (rec.placeableKind !== 'computer') return false;
+        if (rec.placeableKind !== 'computer') continue;
       } else if (recipeCat === 'floors') {
         if (rec.placeableKind !== 'floor' && rec.placeableKind !== 'stairs' && rec.placeableKind !== 'pillar') {
-          return false;
+          continue;
         }
       } else if (recipeCat !== 'all' && rec.category !== recipeCat) {
-        return false;
+        continue;
       }
-      if (q && !rec.name.toLowerCase().includes(q) && !rec.description.toLowerCase().includes(q)) {
-        return false;
-      }
-      if (onlyCraftable && !hud.creativeMode) {
-        const can = rec.ingredients.every((ing) => (hud.inventory[ing.materialId] ?? 0) >= ing.count);
-        if (!can && (hud.craftedCounts[rec.id] ?? 0) === 0) return false;
-      }
-      return true;
+      if (tierFilter !== 0 && rec.tier !== tierFilter) continue;
+      if (q && !RECIPE_SEARCH_INDEX[i].includes(q)) continue;
+      out.push(rec);
+    }
+    return out;
+  }, [recipeCat, tierFilter, search]);
+
+  const allFilteredRecipes = useMemo(() => {
+    if (!onlyCraftable || hud.creativeMode) return baseFilteredRecipes;
+    return baseFilteredRecipes.filter((rec) => {
+      if ((hud.craftedCounts[rec.id] ?? 0) > 0) return true;
+      return rec.ingredients.every((ing) => (hud.inventory[ing.materialId] ?? 0) >= ing.count);
     });
-    return list.slice(0, 120); // Render crisp virtualized slice of top 120 matches for 60fps UI
-  }, [recipeCat, search, onlyCraftable, hud.inventory, hud.craftedCounts, hud.creativeMode]);
+  }, [baseFilteredRecipes, onlyCraftable, hud.inventory, hud.craftedCounts, hud.creativeMode]);
+
+  const totalRecipePages = Math.max(1, Math.ceil(allFilteredRecipes.length / RECIPES_PER_PAGE));
+  const safePage = Math.min(page, totalRecipePages - 1);
+  const filteredRecipes = allFilteredRecipes.slice(
+    safePage * RECIPES_PER_PAGE,
+    (safePage + 1) * RECIPES_PER_PAGE,
+  );
 
   const filteredMaterials = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -105,7 +142,7 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
                   color: '#f8fafc',
                 }}
               >
-                CRAFTABLES ({hud.totalCraftablesCatalog})
+                CRAFTABLES ({hud.totalCraftablesCatalog.toLocaleString()})
               </button>
               <button
                 type="button"
@@ -135,28 +172,57 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <input
               type="text"
+              data-testid="crafting-search-input"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(0);
+              }}
               placeholder={
                 tab === 'craft'
-                  ? `Search ${hud.totalCraftablesCatalog} craftables (floor, stairs, generator, light, wire, chrome)...`
-                  : `Search ${hud.totalMaterialsCatalog} materials...`
+                  ? `Search ${hud.totalCraftablesCatalog.toLocaleString()} craftables (ramen, stew, pie, bandage, tourniquet, antibiotic, splint, wire)...`
+                  : `Search ${hud.totalMaterialsCatalog.toLocaleString()} materials...`
               }
               className="flex-1 min-w-[200px] px-3 py-1.5 bg-[#06080b] border border-[#334155] font-mono-hud text-xs text-[#f1f5f9] focus:outline-none focus:border-[#38bdf8]"
             />
             {tab === 'craft' && (
-              <button
-                type="button"
-                onClick={() => setOnlyCraftable((v) => !v)}
-                className="px-3 py-1.5 border font-mono-hud text-xs font-bold uppercase cursor-pointer"
-                style={{
-                  backgroundColor: onlyCraftable ? '#15803d' : '#0f172a',
-                  borderColor: onlyCraftable ? '#86efac' : '#334155',
-                  color: '#f8fafc',
-                }}
-              >
-                {onlyCraftable ? '✓ CRAFTABLE / OWNED ONLY' : `SHOW ALL ${hud.totalCraftablesCatalog}`}
-              </button>
+              <>
+                <div className="flex border border-[#334155]">
+                  {([0, 1, 2, 3, 4] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      data-testid={`craft-tier-${t}`}
+                      onClick={() => {
+                        setTierFilter(t);
+                        setPage(0);
+                      }}
+                      className="px-2 py-1.5 font-mono-hud text-[10px] font-bold uppercase cursor-pointer"
+                      style={{
+                        backgroundColor: tierFilter === t ? '#0f766e' : '#0f172a',
+                        color: tierFilter === t ? '#f0fdfa' : '#94a3b8',
+                      }}
+                    >
+                      {t === 0 ? 'ALL T' : `T${t}`}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOnlyCraftable((v) => !v);
+                    setPage(0);
+                  }}
+                  className="px-3 py-1.5 border font-mono-hud text-xs font-bold uppercase cursor-pointer"
+                  style={{
+                    backgroundColor: onlyCraftable ? '#15803d' : '#0f172a',
+                    borderColor: onlyCraftable ? '#86efac' : '#334155',
+                    color: '#f8fafc',
+                  }}
+                >
+                  {onlyCraftable ? '✓ CRAFTABLE / OWNED ONLY' : `SHOW ALL ${hud.totalCraftablesCatalog.toLocaleString()}`}
+                </button>
+              </>
             )}
           </div>
 
@@ -167,11 +233,15 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() =>
-                    tab === 'craft'
-                      ? setRecipeCat(c.id as RecipeCategory | 'all' | 'computer' | 'floors')
-                      : setMatCat(c.id as MaterialCategory | 'all')
-                  }
+                  data-testid={tab === 'craft' ? `craft-cat-${c.id}` : `mat-cat-${c.id}`}
+                  onClick={() => {
+                    if (tab === 'craft') {
+                      setRecipeCat(c.id as CraftFilterCategory);
+                      setPage(0);
+                    } else {
+                      setMatCat(c.id as MaterialCategory | 'all');
+                    }
+                  }}
                   className="px-2 py-1 border font-mono-hud text-[10px] font-bold uppercase cursor-pointer"
                   style={{
                     backgroundColor: active ? '#1e293b' : '#06080b',
@@ -180,6 +250,7 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
                   }}
                 >
                   {c.label}
+                  {tab === 'craft' ? ` (${(categoryCounts[c.id] ?? 0).toLocaleString()})` : ''}
                 </button>
               );
             })}
@@ -189,8 +260,56 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
         {/* Content List */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-4">
           {tab === 'craft' ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-              {filteredRecipes.map((rec) => {
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 font-mono-hud text-[10px] text-[#94a3b8]">
+                <span data-testid="craft-pagination-info">
+                  Showing{' '}
+                  {(allFilteredRecipes.length === 0 ? 0 : safePage * RECIPES_PER_PAGE + 1).toLocaleString()}–
+                  {Math.min(allFilteredRecipes.length, (safePage + 1) * RECIPES_PER_PAGE).toLocaleString()} of{' '}
+                  {allFilteredRecipes.length.toLocaleString()} recipes
+                </span>
+                {totalRecipePages > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={safePage === 0}
+                      onClick={() => setPage(0)}
+                      className="px-1.5 py-0.5 bg-[#0f172a] border border-[#334155] text-[#f8fafc] disabled:opacity-35 cursor-pointer"
+                    >
+                      « FIRST
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safePage === 0}
+                      onClick={() => setPage((p) => Math.max(0, p - 1))}
+                      className="px-2 py-0.5 bg-[#0f172a] border border-[#334155] text-[#f8fafc] disabled:opacity-35 cursor-pointer"
+                    >
+                      ◀ PREV
+                    </button>
+                    <span className="px-1">
+                      {(safePage + 1).toLocaleString()}/{totalRecipePages.toLocaleString()}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safePage >= totalRecipePages - 1}
+                      onClick={() => setPage((p) => Math.min(totalRecipePages - 1, p + 1))}
+                      className="px-2 py-0.5 bg-[#0f172a] border border-[#334155] text-[#f8fafc] disabled:opacity-35 cursor-pointer"
+                    >
+                      NEXT ▶
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safePage >= totalRecipePages - 1}
+                      onClick={() => setPage(totalRecipePages - 1)}
+                      className="px-1.5 py-0.5 bg-[#0f172a] border border-[#334155] text-[#f8fafc] disabled:opacity-35 cursor-pointer"
+                    >
+                      LAST »
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {filteredRecipes.map((rec) => {
                 const canCraft = hud.creativeMode || rec.ingredients.every(
                   (ing) => (hud.inventory[ing.materialId] ?? 0) >= ing.count,
                 );
@@ -250,6 +369,18 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
                         </div>
                       )}
                       <div className="text-[11px] text-[#94a3b8] mt-1">{rec.description}</div>
+
+                      {(rec.healHp || rec.restoreHunger || rec.restoreThirst || rec.restoreEnergy || rec.restoreSanity || rec.batteryBoost || rec.speedBoostSec) && (
+                        <div className="flex flex-wrap gap-1 mt-1.5 font-mono-hud text-[9px]">
+                          {rec.healHp ? <span className="px-1.5 py-0.5 bg-[#052e16] border border-[#22c55e]/50 text-[#86efac]">❤️ +{rec.healHp} HP</span> : null}
+                          {rec.restoreHunger ? <span className="px-1.5 py-0.5 bg-[#431407] border border-[#f97316]/50 text-[#fdba74]">🍖 +{rec.restoreHunger} HGR</span> : null}
+                          {rec.restoreThirst ? <span className="px-1.5 py-0.5 bg-[#082f49] border border-[#38bdf8]/50 text-[#7dd3fc]">💧 +{rec.restoreThirst} THR</span> : null}
+                          {rec.restoreEnergy ? <span className="px-1.5 py-0.5 bg-[#422006] border border-[#eab308]/50 text-[#fde047]">⚡ +{rec.restoreEnergy} ENR</span> : null}
+                          {rec.restoreSanity ? <span className="px-1.5 py-0.5 bg-[#2e1065] border border-[#a855f7]/50 text-[#d8b4fe]">🧠 +{rec.restoreSanity} SAN</span> : null}
+                          {rec.batteryBoost ? <span className="px-1.5 py-0.5 bg-[#1e293b] border border-[#94a3b8]/50 text-[#e2e8f0]">🔋 +{rec.batteryBoost}% BAT</span> : null}
+                          {rec.speedBoostSec ? <span className="px-1.5 py-0.5 bg-[#164e63] border border-[#22d3ee]/50 text-[#67e8f9]">💨 {rec.speedBoostSec}s SPD</span> : null}
+                        </div>
+                      )}
 
                       <div className="flex flex-wrap gap-1.5 mt-2">
                         {rec.ingredients.map((ing) => {
@@ -312,7 +443,13 @@ export const CraftingDrawer: FC<CraftingDrawerProps> = ({
                   </div>
                 );
               })}
-            </div>
+              </div>
+              {allFilteredRecipes.length === 0 && (
+                <div className="p-8 text-center font-mono-hud text-xs text-[#64748b]">
+                  No recipes match your current search or filter.
+                </div>
+              )}
+            </>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
               {filteredMaterials.map((mat) => {

@@ -1,108 +1,18 @@
 import { MATERIALS_BY_CATEGORY } from './catalogMaterials';
-import type { CraftRecipe, MaterialCategory, RecipeCategory, RecipeIngredient, StructureKind } from './types';
+import {
+  MASS_BLUEPRINT_GROUPS,
+  mapMedicalNounToTool,
+  pickFoodEmoji,
+  pickMedicalEmoji,
+} from './catalogRecipeData';
+import type { CraftRecipe, MaterialCategory, MedicalToolId, RecipeCategory, RecipeIngredient, StructureKind } from './types';
+
+export const TARGET_TOTAL_RECIPES = 50_000;
 
 function pickMat(category: MaterialCategory, idx: number): string {
   const arr = MATERIALS_BY_CATEGORY[category];
   return arr[idx % arr.length].id;
 }
-
-interface RecipeBlueprintGroup {
-  category: RecipeCategory;
-  emoji: string;
-  count: number;
-  adjectives: string[];
-  nouns: string[];
-  matCats: [MaterialCategory, MaterialCategory, MaterialCategory?];
-  placeableKind?: StructureKind;
-  isPurifier?: boolean;
-}
-
-const BLUEPRINT_GROUPS: RecipeBlueprintGroup[] = [
-  {
-    category: 'weapon',
-    emoji: '🗡️',
-    count: 115,
-    adjectives: ['Crude', 'Flint-Tipped', 'Sharpened', 'Hunter', 'Barbed', 'Ironwood', 'Forged', 'Silvered', 'Bloodmoon', 'Obsidian', 'Static-Edge', 'Reinforced', 'Shadow', 'Serrated', 'Tungsten', 'Brimstone', 'Wraith'],
-    nouns: ['Hunting Spear', 'Skinning Knife', 'Field Hatchet', 'Recurve Bow', 'Slingshot', 'Machete', 'Harpoon', 'Crossbow'],
-    matCats: ['wood', 'stone', 'animal'],
-  },
-  {
-    category: 'wall',
-    emoji: '🧱',
-    count: 120,
-    adjectives: ['Timber', 'Spiked', 'Palisade', 'Stone-Core', 'Iron-Braced', 'Cabin', 'Fortified', 'Warded', 'Heavy', 'Log', 'Plank', 'Basalt', 'Watchtower', 'Reinforced', 'Steel-Plated', 'Masonry', 'Bunker'],
-    nouns: ['Defensive Wall', 'Upper Floor Deck', 'Multi-Floor Stairs', 'Support Pillar', 'Barricade', 'Stockade', 'Bastion Wall', 'Rampart'],
-    matCats: ['wood', 'stone', 'metal'],
-    placeableKind: 'wall',
-  },
-  {
-    category: 'chest',
-    emoji: '🧰',
-    count: 85,
-    adjectives: ['Pine', 'Oak', 'Padlocked', 'Ironbound', 'Cabin', 'Ranger', 'Reinforced', 'Camo', 'Heavy', 'Watertight', 'Steel', 'Field', 'Hidden'],
-    nouns: ['Supply Chest', 'Hunt Locker', 'Gear Trunk', 'Stash Crate', 'Vault Chest', 'Ammo Box', 'Cache Case'],
-    matCats: ['wood', 'metal', 'fabric'],
-    placeableKind: 'chest',
-  },
-  {
-    category: 'water',
-    emoji: '⛲',
-    count: 100,
-    adjectives: ['Stone', 'River-Fed', 'Bamboo', 'Copper-Piped', 'Gravity', 'Slate', 'Charcoal', 'Ceramic', 'Relay', 'Cistern', 'UV-Mesh', 'Artesian', 'Mineral', 'Distilled', 'Solar'],
-    nouns: ['Water Fountain', 'River Pump', 'Water Purifier', 'Filter Cartridge', 'Spring Trough', 'Siphon Well', 'Hydro Purifier', 'Cleanse Basin'],
-    matCats: ['water', 'stone', 'tech'],
-  },
-  {
-    category: 'food',
-    emoji: '🍖',
-    count: 135,
-    adjectives: ['Roasted', 'Smoked', 'Herbal', 'Campfire', 'Spiced', 'Honey-Glazed', 'Forest', 'Hunter', 'Charred', 'Warm', 'Salted', 'Savory', 'Cured', 'Night-Stew', 'Golden', 'Trail', 'Peppered', 'Woodland', 'Braised', 'Wild'],
-    nouns: ['Bunny Roast', 'Jerky Strips', 'Herb Broth', 'Fungi Skewer', 'Ration Pack', 'Bone Soup', 'Trail Biscuit', 'Venison Stew'],
-    matCats: ['animal', 'botanical', 'fungi'],
-  },
-  {
-    category: 'trap',
-    emoji: '🪤',
-    count: 90,
-    adjectives: ['Snare', 'Spring', 'Bear', 'Wire', 'Pit', 'Spiked', 'Tripwire', 'Thorn', 'Acoustic', 'Shock', 'Razor', 'Weighted', 'Snap'],
-    nouns: ['Bunny Snare', 'Hound Trap', 'Jaw Trap', 'Flare Rig', 'Spike Snare', 'Deadfall', 'Caltrop Mat', 'Alarm Wire'],
-    matCats: ['fabric', 'metal', 'wood'],
-    placeableKind: 'trap',
-  },
-  {
-    category: 'torch',
-    emoji: '🔥',
-    count: 90,
-    adjectives: ['Resin', 'Signal', 'Guard', 'Iron', 'Brazier', 'Campfire', 'Warded', 'Beacon', 'Sulfur', 'Lantern', 'Eclipse', 'Amber', 'Hollow'],
-    nouns: ['Torch Post', 'Sconce', 'Bonfire Pit', 'Night Beacon', 'Flare Stand', 'Oil Lamp', 'Brazier Post', 'Ward Flame'],
-    matCats: ['wood', 'botanical', 'occult'],
-    placeableKind: 'torch',
-  },
-  {
-    category: 'power',
-    emoji: '⚡',
-    count: 65,
-    adjectives: ['Portable', 'Diesel', 'Halogen', 'Flood', 'Copper', 'Industrial', 'Surge', 'Arc', 'LED', 'Bunker', 'Studio', 'Heavy-Duty'],
-    nouns: ['Floodlight', 'Yard Light Pole', 'Ceiling Lamp', 'Power Generator', 'Wire Spool', 'Halogen Lamp'],
-    matCats: ['tech', 'metal', 'stone'],
-  },
-  {
-    category: 'gear',
-    emoji: '🎒',
-    count: 85,
-    adjectives: ['Padded', 'Fur-Lined', 'Leather', 'Insulated', 'Ranger', 'Shadow', 'Copper-Mesh', 'Quilted', 'Tactical', 'Kevlar', 'Woolen', 'Waxed', 'Thermal'],
-    nouns: ['Hoodie Armor', 'Pelt Cloak', 'Travel Boots', 'Charm Talisman', 'Field Pack', 'Trench Coat', 'Gaiters'],
-    matCats: ['animal', 'fabric', 'occult'],
-  },
-  {
-    category: 'tool',
-    emoji: '🔧',
-    count: 85,
-    adjectives: ['Field', 'Improvised', 'Copper', 'Dynamo', 'Heavy', 'Precision', 'Ranger', 'Battery', 'Salvaged', 'Optic', 'Solar', 'Micro', 'Rugged'],
-    nouns: ['Recharge Cell', 'Hand Crank', 'Pickaxe', 'Snare Kit', 'Compass Mod', 'Multitool', 'Signal Tuner'],
-    matCats: ['tech', 'metal', 'stone'],
-  },
-];
 
 function dedupeIngredients(raw: RecipeIngredient[]): RecipeIngredient[] {
   const map = new Map<string, number>();
@@ -112,7 +22,7 @@ function dedupeIngredients(raw: RecipeIngredient[]): RecipeIngredient[] {
   return Array.from(map.entries()).map(([materialId, count]) => ({ materialId, count }));
 }
 
-function buildRecipesCatalog(): CraftRecipe[] {
+function buildRecipesCatalog(): { list: CraftRecipe[]; starterIds: string[] } {
   const list: CraftRecipe[] = [];
 
   // Handcrafted Tier-1 starter essentials right at the top (accessible quickly with starter/nearby forest materials!)
@@ -674,21 +584,27 @@ function buildRecipesCatalog(): CraftRecipe[] {
   );
 
   const starterCount = list.length;
-  const groupTotals = BLUEPRINT_GROUPS.reduce((acc, g) => acc + g.count, 0);
-  // Adjust last group count so total recipes === exactly 1000
-  const delta = 1000 - (starterCount + groupTotals);
+  const starterIds = list.map((r) => r.id);
+  const groupTotals = MASS_BLUEPRINT_GROUPS.reduce((acc, g) => acc + g.count, 0);
+  // Adjust last group count so total recipes === exactly 50,000
+  const delta = TARGET_TOTAL_RECIPES - (starterCount + groupTotals);
 
-  for (let gIdx = 0; gIdx < BLUEPRINT_GROUPS.length; gIdx++) {
-    const grp = BLUEPRINT_GROUPS[gIdx];
-    const targetCount = gIdx === BLUEPRINT_GROUPS.length - 1 ? grp.count + delta : grp.count;
+  for (let gIdx = 0; gIdx < MASS_BLUEPRINT_GROUPS.length; gIdx++) {
+    const grp = MASS_BLUEPRINT_GROUPS[gIdx];
+    const targetCount = gIdx === MASS_BLUEPRINT_GROUPS.length - 1 ? grp.count + delta : grp.count;
+    const pLen = grp.prefixes.length;
+    const mLen = grp.modifiers.length;
+    const nLen = grp.nouns.length;
+    const comboTotal = pLen * mLen * nLen;
 
     for (let i = 0; i < targetCount; i++) {
-      const adj = grp.adjectives[i % grp.adjectives.length];
-      const noun = grp.nouns[Math.floor(i / grp.adjectives.length) % grp.nouns.length];
+      const prefix = grp.prefixes[i % pLen];
+      const mod = grp.modifiers[Math.floor(i / pLen) % mLen];
+      const noun = grp.nouns[Math.floor(i / (pLen * mLen)) % nLen];
       const tier = ((i % 4) + 1) as 1 | 2 | 3 | 4;
       const serial = i + 1;
-      const suffix = i >= grp.adjectives.length * grp.nouns.length ? ` Mk-${serial}` : '';
-      const name = `${adj} ${noun}${suffix}`;
+      const edition = i >= comboTotal ? ` #${Math.floor(i / comboTotal) + 1}` : '';
+      const name = `${prefix} ${mod} ${noun}${edition}`;
       const id = `rec_${grp.category}_${serial}`;
 
       const [c0, c1, c2] = grp.matCats;
@@ -716,9 +632,11 @@ function buildRecipesCatalog(): CraftRecipe[] {
       let isWireTool = false;
       let craftYield: number | undefined;
       let lightColorHex: number | undefined;
+      let medicalTool: MedicalToolId | undefined;
+      let selfUsable: boolean | undefined;
 
       if (grp.category === 'water') {
-        if (noun.includes('Purifier') || noun.includes('Filter')) {
+        if (noun.includes('Purifier') || noun.includes('Filter') || noun.includes('Desalinator')) {
           placeableKind = 'purifier';
           isPurifier = true;
           emoji = '💧';
@@ -727,7 +645,7 @@ function buildRecipesCatalog(): CraftRecipe[] {
           emoji = '⛲';
         }
       } else if (grp.category === 'wall') {
-        if (noun.includes('Floor')) {
+        if (noun.includes('Floor') || noun.includes('Deck') || noun.includes('Slab')) {
           placeableKind = 'floor';
           emoji = '🪵';
         } else if (noun.includes('Stairs')) {
@@ -754,27 +672,46 @@ function buildRecipesCatalog(): CraftRecipe[] {
           lightColorHex = tier >= 3 ? 0xbae6fd : 0xfff3c4;
         }
       } else if (grp.category === 'weapon') {
-        const ranged = noun.includes('Bow') || noun.includes('Slingshot');
+        const ranged = noun.includes('Bow') || noun.includes('Slingshot') || noun.includes('Crossbow') || noun.includes('Harpoon');
         weaponDamage = tier + (ranged ? 1 : 2);
         weaponRange = ranged ? 7.5 + tier * 0.8 : 3.2 + tier * 0.35;
       } else if (grp.category === 'food') {
-        if (noun.includes('Broth')) {
-          restoreThirst = 25 + tier * 10;
-          restoreHunger = 18 + tier * 5;
+        emoji = pickFoodEmoji(noun);
+        const isDrink = noun.includes('Tea') || noun.includes('Espresso') || noun.includes('Brew') || noun.includes('Smoothie');
+        const isSoup = noun.includes('Broth') || noun.includes('Soup') || noun.includes('Stew') || noun.includes('Ramen') || noun.includes('Curry');
+        if (isDrink) {
+          restoreThirst = 32 + tier * 12;
+          restoreEnergy = 20 + tier * 8;
+          restoreSanity = 8 + tier * 4;
+          if (tier >= 3) healHp = 1;
+        } else if (isSoup) {
+          restoreThirst = 22 + tier * 8;
+          restoreHunger = 24 + tier * 10;
           restoreSanity = 10 + tier * 4;
-        } else {
-          restoreHunger = 28 + tier * 12;
-          restoreEnergy = 12 + tier * 5;
           if (tier >= 2) healHp = 1;
+        } else {
+          restoreHunger = 26 + tier * 13;
+          restoreEnergy = 12 + tier * 6;
+          if (tier >= 2) healHp = tier >= 4 ? 2 : 1;
+          if (tier >= 3) restoreSanity = 6 + tier * 3;
         }
+      } else if (grp.category === 'medical') {
+        emoji = pickMedicalEmoji(noun);
+        const mapped = mapMedicalNounToTool(noun);
+        medicalTool = mapped.medicalTool;
+        selfUsable = mapped.selfUsable;
+        healHp = mapped.medicalTool === 'medkit' ? 2 + tier : Math.max(1, Math.ceil(tier / 2));
+        if (mapped.medicalTool === 'blood_bag') restoreThirst = 12 + tier * 4;
+        if (mapped.medicalTool === 'adrenaline' || noun.includes('Electrolyte')) restoreEnergy = 20 + tier * 8;
+        restoreSanity = 4 + tier * 3;
       } else if (grp.category === 'gear') {
         restoreSanity = 18 + tier * 5;
         restoreEnergy = 20 + tier * 6;
-        if (noun.includes('Boots')) speedBoostSec = 8 + tier * 2;
+        if (noun.includes('Boots') || noun.includes('Gaiters')) speedBoostSec = 8 + tier * 2;
       } else if (grp.category === 'tool') {
         batteryBoost = 35 + tier * 15;
         restoreEnergy = 15;
-      } else if (grp.category === 'torch' && noun.includes('Bonfire')) {
+      } else if (grp.category === 'torch' && (noun.includes('Bonfire') || noun.includes('Campfire'))) {
         placeableKind = 'campfire';
       }
 
@@ -785,7 +722,7 @@ function buildRecipesCatalog(): CraftRecipe[] {
         tier,
         ingredients,
         emoji,
-        description: buildRecipeDescription(grp.category, tier, noun, isPurifier, placeableKind, isWireTool),
+        description: buildRecipeDescription(grp.category, tier, noun, isPurifier, placeableKind, isWireTool, medicalTool),
         placeableKind,
         weaponDamage,
         weaponRange,
@@ -800,11 +737,13 @@ function buildRecipesCatalog(): CraftRecipe[] {
         isWireTool,
         craftYield,
         lightColorHex,
+        medicalTool,
+        selfUsable,
       });
     }
   }
 
-  return list;
+  return { list, starterIds };
 }
 
 function buildRecipeDescription(
@@ -814,34 +753,52 @@ function buildRecipeDescription(
   isPurifier?: boolean,
   placeableKind?: StructureKind,
   isWireTool?: boolean,
+  medicalTool?: MedicalToolId,
 ): string {
   if (cat === 'water') {
     return isPurifier
-      ? `Tier ${tier} purifier module — attach to any river fountain to cleanse waterborne poison.`
-      : `Tier ${tier} ${noun.toLowerCase()} — place near the river to draw running water.`;
+      ? `T${tier} purifier module — cleanses poisoned river water.`
+      : `T${tier} ${noun.toLowerCase()} — draws running water near the river.`;
   }
   if (cat === 'wall') {
-    if (placeableKind === 'floor') return `Tier ${tier} walkable floor / ceiling deck for 2-floor and taller buildings.`;
-    if (placeableKind === 'stairs') return `Tier ${tier} multi-story staircase (+3m climb) connecting upper floors.`;
-    if (placeableKind === 'pillar') return `Tier ${tier} load-bearing vertical column for 2+ story cabins.`;
-    return `Tier ${tier} structural fortification that blocks pursuing forest horrors.`;
+    if (placeableKind === 'floor') return `T${tier} walkable floor/ceiling deck for multi-story builds.`;
+    if (placeableKind === 'stairs') return `T${tier} staircase (+3m climb) linking upper floors.`;
+    if (placeableKind === 'pillar') return `T${tier} support column for elevated cabins.`;
+    return `T${tier} fortification blocking pursuing forest horrors.`;
   }
   if (cat === 'power') {
-    if (isWireTool) return `Tier ${tier} insulated power wire — connects placed lights to your crafted generators.`;
-    if (placeableKind === 'generator') return `Tier ${tier} camp generator powering up to ${tier >= 3 ? 20 : 8} wired lights.`;
-    return `Tier ${tier} electric light fixture — wire to a generator to illuminate rooms and repel horrors.`;
+    if (isWireTool) return `T${tier} insulated wire — links lights to generators.`;
+    if (placeableKind === 'generator') return `T${tier} generator powering up to ${tier >= 3 ? 20 : 8} wired lights.`;
+    return `T${tier} electric light — wire to a generator to light rooms.`;
   }
-  if (cat === 'chest') return `Tier ${tier} lockable chest holding survival materials and crafted gear.`;
-  if (cat === 'weapon') return `Tier ${tier} hunting weapon effective against bunnies, wildlife, and lurkers.`;
-  if (cat === 'food') return `Tier ${tier} camp provision restoring vitality, hunger, and sanity.`;
-  if (cat === 'trap') return `Tier ${tier} ground trap that snares passing prey and enemies.`;
-  if (cat === 'torch') return `Tier ${tier} night-ward light pushing darkness back from your camp.`;
-  if (cat === 'gear') return `Tier ${tier} survival equipment boosting endurance and steadying nerves.`;
-  return `Tier ${tier} field gadget recharging batteries and camp tools.`;
+  if (cat === 'medical') {
+    if (medicalTool === 'splint') return `T${tier} orthopedic support — stabilizes fractures & restores mobility.`;
+    if (medicalTool === 'blood_bag') return `T${tier} transfusion supply — restores blood volume & vitals.`;
+    if (medicalTool === 'defibrillator') return `T${tier} cardiac pads/unit — restarts stopped hearts (co-op).`;
+    if (medicalTool === 'adrenaline') return `T${tier} stimulant — wakes knocked-out teammates.`;
+    if (medicalTool === 'stitch_kit') return `T${tier} surgical closure — repairs deep lacerations & tears.`;
+    if (medicalTool === 'prosthetic_leg') return `T${tier} replacement prosthetic — restores destroyed limbs.`;
+    if (medicalTool === 'medkit') return `T${tier} comprehensive trauma & recovery supply.`;
+    return `T${tier} sterile dressing — halts bleeding & protects tissue.`;
+  }
+  if (cat === 'chest') return `T${tier} lockable chest for storing materials and gear.`;
+  if (cat === 'weapon') return `T${tier} hunting weapon effective against wildlife & lurkers.`;
+  if (cat === 'food') return `T${tier} ${noun.toLowerCase()} restoring hunger, energy, and morale.`;
+  if (cat === 'trap') return `T${tier} ground trap that snares prey and slows hounds.`;
+  if (cat === 'torch') return `T${tier} night-ward light pushing darkness back from camp.`;
+  if (cat === 'gear') return `T${tier} survival gear boosting endurance and sanity.`;
+  return `T${tier} field tool recharging batteries and equipment.`;
 }
 
-export const RECIPES_CATALOG: CraftRecipe[] = buildRecipesCatalog();
+const built = buildRecipesCatalog();
+export const RECIPES_CATALOG: CraftRecipe[] = built.list;
+export const STARTER_RECIPE_IDS: readonly string[] = built.starterIds;
 
 export const RECIPES_BY_ID: Map<string, CraftRecipe> = new Map(
   RECIPES_CATALOG.map((r) => [r.id, r]),
+);
+
+// Precomputed lowercase search haystack aligned by index with RECIPES_CATALOG for sub-5ms 50k search.
+export const RECIPE_SEARCH_INDEX: string[] = RECIPES_CATALOG.map(
+  (r) => `${r.name} ${r.description} ${r.category} ${r.medicalTool ?? ''} t${r.tier}`.toLowerCase(),
 );
