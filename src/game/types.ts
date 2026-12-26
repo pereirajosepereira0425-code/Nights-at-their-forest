@@ -1,3 +1,9 @@
+import type {
+  AnatomyPartDamage,
+  CorpseState,
+  PlayerAnatomyState,
+} from './humanAnatomy';
+
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
 export type GameOutcome = 'none' | 'victory' | 'defeat';
@@ -361,6 +367,7 @@ export interface PlayerState {
   bloodPct: number;
   downed: boolean;
   bodyParts: Record<BodyPartId, BodyPartState>;
+  anatomy: PlayerAnatomyState;
 }
 
 export interface InputState {
@@ -537,6 +544,12 @@ export interface HudSnapshot {
   bloodPct: number;
   downed: boolean;
   bodyParts: Record<BodyPartId, BodyPartState>;
+  anatomyTotalParts: number;
+  anatomyDamagedCount: number;
+  anatomyVitalDamagedCount: number;
+  anatomyDamagedMap: Record<number, AnatomyPartDamage>;
+  anatomyCorpseState: CorpseState;
+  anatomyLastDamagedPartIndex: number | null;
   inventory: Record<string, number>;
   craftedCounts: Record<string, number>;
   totalMaterialsFound: number;

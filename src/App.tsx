@@ -12,6 +12,7 @@ import { TitleScreen } from './components/TitleScreen';
 import { MATERIALS_CATALOG } from './game/catalogMaterials';
 import { RECIPES_CATALOG } from './game/catalogRecipes';
 import { createForestHorrorEngine, type ForestHorrorEngine } from './game/engine';
+import { TOTAL_ANATOMY_COUNT, createInitialCorpseState } from './game/humanAnatomy';
 import { createInitialBodyParts } from './game/rules';
 import { loadSaveSlots, type SaveSlot } from './game/saveSystem';
 import type { HudSnapshot, PcOsMode } from './game/types';
@@ -70,6 +71,12 @@ const INITIAL_HUD: HudSnapshot = {
   bloodPct: 100,
   downed: false,
   bodyParts: createInitialBodyParts(),
+  anatomyTotalParts: TOTAL_ANATOMY_COUNT,
+  anatomyDamagedCount: 0,
+  anatomyVitalDamagedCount: 0,
+  anatomyDamagedMap: {},
+  anatomyCorpseState: createInitialCorpseState(),
+  anatomyLastDamagedPartIndex: null,
   inventory: {},
   craftedCounts: { rec_med_bandage: 2, rec_med_splint: 1 },
   totalMaterialsFound: 9,
@@ -118,6 +125,7 @@ export default function App() {
   const [touchSprint, setTouchSprint] = useState(false);
   const [craftingOpen, setCraftingOpen] = useState(false);
   const [boneViewerOpen, setBoneViewerOpen] = useState(false);
+  const [boneViewerTab, setBoneViewerTab] = useState<'skeleton' | 'parts' | 'corpse'>('skeleton');
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [savesOpen, setSavesOpen] = useState(false);
   const [menuComputerOpen, setMenuComputerOpen] = useState(false);
@@ -378,12 +386,17 @@ export default function App() {
           {boneViewerOpen && (
             <BoneViewerModal
               hud={hud}
+              initialTab={boneViewerTab}
               onUseMedicalTool={(toolId, partId, targetRemoteId) =>
                 engineRef.current?.useMedicalTool(toolId, partId, targetRemoteId) ?? {
                   ok: false,
                   message: 'Engine unavailable',
                 }
               }
+              onDamageAnatomyPart={(idx, amt) => engineRef.current?.damageAnatomyPart(idx, amt)}
+              onRepairAnatomyPart={(idx, amt) => engineRef.current?.repairAnatomyPart(idx, amt)}
+              onScrubCorpse={(sec) => engineRef.current?.scrubCorpsePreview(sec)}
+              onResetCorpse={() => engineRef.current?.resetCorpsePreview()}
               onOpenCrafting={() => setCraftingOpen(true)}
               onClose={() => setBoneViewerOpen(false)}
             />
@@ -439,12 +452,35 @@ export default function App() {
           onJoinRoom={(code, name) => engineRef.current?.joinRoom(code, name)}
           onOpenDownload={() => setDownloadOpen(true)}
           onOpenSaves={openSavesManager}
+          onOpenCorpseInspector={() => {
+            setBoneViewerTab('corpse');
+            setBoneViewerOpen(true);
+          }}
           onOpenComputer={() => {
             setSavesOpen(false);
             setDownloadOpen(false);
             setMenuComputerOpen(true);
           }}
           saveCount={saveSlots.length}
+        />
+      )}
+
+      {(hud.phase === 'paused' || hud.phase === 'gameover') && boneViewerOpen && (
+        <BoneViewerModal
+          hud={hud}
+          initialTab={boneViewerTab}
+          onUseMedicalTool={(toolId, partId, targetRemoteId) =>
+            engineRef.current?.useMedicalTool(toolId, partId, targetRemoteId) ?? {
+              ok: false,
+              message: 'Engine unavailable',
+            }
+          }
+          onDamageAnatomyPart={(idx, amt) => engineRef.current?.damageAnatomyPart(idx, amt)}
+          onRepairAnatomyPart={(idx, amt) => engineRef.current?.repairAnatomyPart(idx, amt)}
+          onScrubCorpse={(sec) => engineRef.current?.scrubCorpsePreview(sec)}
+          onResetCorpse={() => engineRef.current?.resetCorpsePreview()}
+          onOpenCrafting={() => setCraftingOpen(true)}
+          onClose={() => setBoneViewerOpen(false)}
         />
       )}
 

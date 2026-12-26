@@ -1,3 +1,4 @@
+import { ensureAnatomyState } from './humanAnatomy';
 import { FLOOR_HEIGHT, syncInfiniteChunksInState } from './rules';
 import type {
   AnimalState,
@@ -272,6 +273,7 @@ export function restoreSimulationFromSave(
   player.buildFloorLevel = player.buildFloorLevel ?? 0;
   player.wireMode = false;
   player.creativeMode = Boolean(payload.creativeMode);
+  player.anatomy = ensureAnatomyState(player.anatomy);
 
   const pages = cloneJson(payload.pages);
   const collectedCount = pages.filter((p) => p.collected).length;

@@ -27,6 +27,13 @@ import {
 } from './darkness';
 import { createEnemyVisual, updateEnemyVisual, type EnemyVisual } from './enemyBuilder';
 import { buildRetroForestScene, type BuiltForest } from './forestBuilder';
+import {
+  createInitialCorpseState,
+  damageSpecificAnatomyPart,
+  getAnatomySummary,
+  repairSpecificAnatomyPart,
+  scrubCorpseTime,
+} from './humanAnatomy';
 import { MultiplayerClient } from './multiplayerClient';
 import { applyForestQualityPreset, upgradeForestWithRealScans } from './realisticForestAssets';
 import {
@@ -116,6 +123,10 @@ export interface ForestHorrorEngine {
     partId?: BodyPartId,
     targetRemoteId?: string,
   ) => { ok: boolean; message: string };
+  damageAnatomyPart: (partIndex: number, amount?: number) => void;
+  repairAnatomyPart: (partIndex: number, amount?: number) => void;
+  scrubCorpsePreview: (targetSeconds: number) => void;
+  resetCorpsePreview: () => void;
   toggleBuildMode: (recipeId?: string) => void;
   stepBuildFloor: (delta: number) => void;
   toggleWireMode: () => void;
@@ -957,6 +968,17 @@ export function createForestHorrorEngine(
         leftLeg: { ...sim.player.bodyParts.leftLeg },
         rightLeg: { ...sim.player.bodyParts.rightLeg },
       },
+      ...(() => {
+        const summary = getAnatomySummary(sim.player.anatomy);
+        return {
+          anatomyTotalParts: summary.totalParts,
+          anatomyDamagedCount: summary.damagedCount,
+          anatomyVitalDamagedCount: summary.vitalDamagedCount,
+          anatomyDamagedMap: { ...sim.player.anatomy.parts },
+          anatomyCorpseState: { ...sim.player.anatomy.corpse },
+          anatomyLastDamagedPartIndex: sim.player.anatomy.lastDamagedPartIndex,
+        };
+      })(),
       inventory: { ...sim.inventory },
       craftedCounts: { ...sim.craftedCounts },
       totalMaterialsFound,
@@ -2051,6 +2073,44 @@ export function createForestHorrorEngine(
       }
       pushHud(true);
       return { ok: res.ok, message: res.message };
+    },
+    damageAnatomyPart: (partIndex: number, amount = 35) => {
+      damageSpecificAnatomyPart(sim.player.anatomy, partIndex, amount, 'Manual Trauma Test');
+      pushHud(true);
+    },
+    repairAnatomyPart: (partIndex: number, amount = 100) => {
+      repairSpecificAnatomyPart(sim.player.anatomy, partIndex, amount);
+      pushHud(true);
+    },
+    scrubCorpsePreview: (targetSeconds: number) => {
+      const ambientTempC =
+        sim.weather === 'snow' ? 4 : sim.weather === 'summer' ? 26 : sim.weather === 'rain' || sim.weather === 'thunderstorm' ? 9 : 12;
+      scrubCorpseTime(
+        sim.player.anatomy,
+        targetSeconds,
+        ambientTempC,
+        sim.deathReason ?? 'Corpse Time-Lapse Preview',
+      );
+      pushHud(true);
+    },
+    resetCorpsePreview: () => {
+      if (sim.phase !== 'gameover') {
+        sim.player.anatomy.corpse = createInitialCorpseState();
+        // Clear post-mortem entries when exiting corpse preview while alive
+        for (const [k, v] of Object.entries(sim.player.anatomy.parts)) {
+          if (
+            v.status === 'rigor' ||
+            v.status === 'livor' ||
+            v.status === 'autolyzed' ||
+            v.status === 'necrotic' ||
+            v.status === 'skeletonized' ||
+            v.status === 'departed'
+          ) {
+            delete sim.player.anatomy.parts[Number(k)];
+          }
+        }
+        pushHud(true);
+      }
     },
     toggleBuildMode: (recipeId?: string) => {
       if (recipeId) {

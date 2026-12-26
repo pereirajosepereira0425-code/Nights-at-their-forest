@@ -1,6 +1,16 @@
 import { MATERIALS_BY_CATEGORY, MATERIALS_CATALOG } from './catalogMaterials';
 import { RECIPES_BY_ID, RECIPES_CATALOG } from './catalogRecipes';
 import { generateInfiniteChunk, getDesiredOuterChunkCoords } from './chunkGenerator';
+import {
+  activateCorpseState,
+  applySystemStress,
+  computeAnatomyModifiers,
+  createInitialAnatomyState,
+  damageRegionAnatomy,
+  getAnatomyPartMeta,
+  repairAnatomyForMedicalTool,
+  stepCorpseDecomposition,
+} from './humanAnatomy';
 import type {
   BodyPartId,
   BodyPartState,
@@ -251,6 +261,7 @@ export function createInitialSimulationState(
       bloodPct: 100,
       downed: false,
       bodyParts: createInitialBodyParts(),
+      anatomy: createInitialAnatomyState(),
     },
     pages: INITIAL_PAGES.map((p) => ({ ...p, collected: false })),
     pickups: INITIAL_PICKUPS.map((pk) => ({
@@ -916,6 +927,7 @@ export function useMedicalTool(
       if (!state.creativeMode) state.craftedCounts[recipeId] = Math.max(0, owned - 1);
       chosen.bleeding = false;
       chosen.hp = Math.min(100, chosen.hp + 15);
+      repairAnatomyForMedicalTool(p.anatomy, 'bandage', chosen.id);
       events.push({ type: 'medical_use', x: p.x, y: p.y + 1, z: p.z, label: 'Bandage' });
       setToast(state, `🩹 BANDAGED ${chosen.label.toUpperCase()} — BLEEDING STOPPED`);
       return { ok: true, message: `Bandaged ${chosen.label}`, events };
@@ -935,6 +947,7 @@ export function useMedicalTool(
       if (!state.creativeMode) state.craftedCounts[recipeId] = Math.max(0, owned - 1);
       chosen.broken = false;
       chosen.hp = Math.min(100, chosen.hp + 20);
+      repairAnatomyForMedicalTool(p.anatomy, 'splint', chosen.id);
       events.push({ type: 'medical_use', x: p.x, y: p.y + 1, z: p.z, label: 'Splint' });
       setToast(state, `🦴 SPLINTED ${chosen.label.toUpperCase()} — BONE STABILIZED`);
       return { ok: true, message: `Splinted ${chosen.label}`, events };
@@ -948,6 +961,7 @@ export function useMedicalTool(
       }
       if (!state.creativeMode) state.craftedCounts[recipeId] = Math.max(0, owned - 1);
       p.bloodPct = Math.min(100, p.bloodPct + 38);
+      repairAnatomyForMedicalTool(p.anatomy, 'blood_bag');
       events.push({ type: 'medical_use', x: p.x, y: p.y + 1, z: p.z, label: 'Blood Bag' });
       setToast(state, `🩸 TRANSFUSED BLOOD BAG — BLOOD NOW ${Math.round(p.bloodPct)}%`);
       return { ok: true, message: `Blood restored to ${Math.round(p.bloodPct)}%`, events };
@@ -963,6 +977,7 @@ export function useMedicalTool(
           bp.hp = Math.min(100, bp.hp + 28);
         }
       }
+      repairAnatomyForMedicalTool(p.anatomy, 'medkit');
       events.push({ type: 'medical_use', x: p.x, y: p.y + 1, z: p.z, label: 'Medkit' });
       setToast(state, '🧰 MEDKIT APPLIED — +2 HP, +22% BLOOD, BLEEDS SEALED');
       return { ok: true, message: 'Medkit applied', events };
@@ -990,6 +1005,7 @@ export function useMedicalTool(
       chosen.bleeding = false;
       chosen.prosthetic = true;
       chosen.hp = 85;
+      repairAnatomyForMedicalTool(p.anatomy, 'prosthetic_leg', chosen.id);
       events.push({ type: 'medical_use', x: p.x, y: p.y + 1, z: p.z, label: 'Prosthetic Leg' });
       setToast(state, `🦿 FITTED PROSTHETIC ON ${chosen.label.toUpperCase()} — MOBILITY RESTORED!`);
       return { ok: true, message: `Fitted prosthetic on ${chosen.label}`, events };
@@ -1129,6 +1145,7 @@ export function applyIncomingMedicalAction(
     }
   }
 
+  repairAnatomyForMedicalTool(p.anatomy, toolId, partId);
   events.push({ type: 'medical_use', x: p.x, y: p.y + 1, z: p.z, label: toolId });
   return events;
 }
@@ -1589,6 +1606,14 @@ export function stepSimulation(
   const events: SimEvent[] = [];
   const dt = Math.min(Math.max(rawDt, 0), 0.05);
 
+  if (state.phase === 'gameover') {
+    if (state.player.anatomy.corpse.isCorpse) {
+      const ambientTempC =
+        state.weather === 'snow' ? 4 : state.weather === 'summer' ? 26 : state.weather === 'rain' || state.weather === 'thunderstorm' ? 9 : 12;
+      stepCorpseDecomposition(state.player.anatomy, dt, ambientTempC);
+    }
+    return events;
+  }
   if (state.phase !== 'playing') return events;
 
   state.trauma = Math.max(0, state.trauma - dt * 1.9);
@@ -1614,6 +1639,9 @@ export function stepSimulation(
       state.phase = 'gameover';
       state.outcome = 'defeat';
       state.bestPages = Math.max(state.bestPages, state.pagesCollected);
+      const ambientTempC =
+        state.weather === 'snow' ? 4 : state.weather === 'summer' ? 26 : state.weather === 'rain' || state.weather === 'thunderstorm' ? 9 : 12;
+      activateCorpseState(state.player.anatomy, state.deathReason ?? 'CLINICAL DEATH', ambientTempC);
       events.push({ type: 'defeat' });
     }
     return events;
@@ -1782,7 +1810,8 @@ export function stepSimulation(
       if (p.stamina === 0) p.staminaExhausted = true;
     } else {
       const vitalityMult = p.hunger < 20 || p.thirst < 20 ? 0.55 : 1;
-      const regenRate = (p.isMoving ? 11 : 19) * vitalityMult;
+      const anatomyMods = computeAnatomyModifiers(p.anatomy);
+      const regenRate = (p.isMoving ? 11 : 19) * vitalityMult * anatomyMods.staminaRegenMult;
       p.stamina = Math.min(p.maxStamina, p.stamina + dt * regenRate);
       if (p.staminaExhausted && p.stamina >= 25) {
         p.staminaExhausted = false;
@@ -1861,8 +1890,29 @@ export function stepSimulation(
       const stormSanityPenalty = state.weather === 'thunderstorm' ? 0.55 : state.weather === 'snow' ? 0.3 : 0;
       const inPitchDark = !p.flashlightOn || p.battery <= 0.5;
       const darkDrain = (inPitchDark ? 1.4 : 0.15) * nightMult + stormSanityPenalty;
+      const anatomyMods = computeAnatomyModifiers(p.anatomy);
       const threatDrain = state.staticIntensity * 4.5;
-      p.sanity = Math.max(0, p.sanity - (darkDrain + threatDrain) * dt);
+      p.sanity = Math.max(0, p.sanity - (darkDrain + threatDrain) * anatomyMods.sanityDrainMult * dt);
+    }
+
+    // Continuous physiological stress on internal anatomy sub-parts (sparse, mild rates)
+    if (p.thirst < 30) {
+      applySystemStress(p.anatomy, ['water', 'kidney', 'plasma', 'vasopressin'], -dt * 1.4, 'Dehydration', 6);
+    }
+    if (p.hunger < 30) {
+      applySystemStress(p.anatomy, ['glucose', 'glycogen', 'stomach', 'atp'], -dt * 1.3, 'Starvation', 6);
+    }
+    if (p.bloodPct < 55) {
+      applySystemStress(p.anatomy, ['erythrocyte', 'hemoglobin', 'iron', 'oxygen'], -dt * 1.8, 'Hypovolemia / Blood Loss', 6);
+    }
+    if (p.heartBpm >= 165) {
+      applySystemStress(p.anatomy, ['heart', 'myocard', 'sa node', 'adrenaline'], -dt * 1.6, 'Cardiac Overload', 6);
+    }
+    if (p.frostbite >= 55) {
+      applySystemStress(p.anatomy, ['skin', 'epiderm', 'capillar', 'hypothalam'], -dt * 1.5, 'Frostbite Exposure', 6);
+    }
+    if (p.sanity < 35 || state.weather === 'red_moon') {
+      applySystemStress(p.anatomy, ['amygdala', 'cortisol', 'serotonin', 'consciousness', 'soul', 'vitality'], -dt * 1.1, 'Psychological Dread', 6);
     }
 
     // Active Bleeding & Torn Limb Blood Loss
@@ -1870,9 +1920,10 @@ export function stepSimulation(
     const activeBleeds = parts.filter((bp) => bp.bleeding).length;
     const activeBreaks = parts.filter((bp) => bp.broken).length;
     const activeTorns = parts.filter((bp) => bp.torn).length;
+    const liveAnatomyMods = computeAnatomyModifiers(p.anatomy);
 
     if (activeBleeds > 0 || activeTorns > 0) {
-      const bloodLossRate = activeBleeds * 1.65 + activeTorns * 2.45;
+      const bloodLossRate = (activeBleeds * 1.65 + activeTorns * 2.45) * liveAnatomyMods.bleedRateMult;
       p.bloodPct = Math.max(0, p.bloodPct - bloodLossRate * dt);
       if (p.bloodPct <= 15) {
         if (state.remotePlayers.length > 0) {
@@ -1884,6 +1935,7 @@ export function stepSimulation(
           state.deathReason = 'EXSANGUINATION — BLOOD DROPPED BELOW 15%';
           state.defeatDelayTimer = 0.65;
           state.bestPages = Math.max(state.bestPages, state.pagesCollected);
+          activateCorpseState(p.anatomy, state.deathReason);
           events.push({ type: 'blood_loss_death', x: p.x, y: p.y, z: p.z });
           return events;
         }
@@ -1905,6 +1957,7 @@ export function stepSimulation(
           activeBreaks * 12 +
           activeTorns * 24 +
           (100 - p.bloodPct) * 0.55 +
+          liveAnatomyMods.bpmBonus +
           (state.weather === 'thunderstorm' ? 14 : 0) -
           (p.nearHeatSource && !p.isSprinting ? 10 : 0),
       ),
@@ -1925,6 +1978,7 @@ export function stepSimulation(
           state.deathReason = 'HEART ATTACK — FATAL CARDIAC ARREST (>200 BPM)';
           state.defeatDelayTimer = 0.65;
           state.bestPages = Math.max(state.bestPages, state.pagesCollected);
+          activateCorpseState(p.anatomy, state.deathReason);
           events.push({ type: 'heart_attack', x: p.x, y: p.y, z: p.z });
           return events;
         }
@@ -1940,7 +1994,8 @@ export function stepSimulation(
   }
 
   // Limb Injury Mobility Modifiers (Prosthetic restores ~94% stride!)
-  let legSpeedMult = 1.0;
+  const legMods = computeAnatomyModifiers(p.anatomy);
+  let legSpeedMult = legMods.legSpeedMult;
   for (const leg of [p.bodyParts.leftLeg, p.bodyParts.rightLeg]) {
     if (leg.torn && !leg.prosthetic) legSpeedMult *= 0.64;
     else if (leg.broken) legSpeedMult *= 0.8;
@@ -2518,12 +2573,20 @@ export function applyPlayerDamage(
   if (bp.hp <= 58 && partId !== 'head' && partId !== 'torso') {
     bp.broken = true;
   }
+  const hitInternal = damageRegionAnatomy(
+    p.anatomy,
+    partId,
+    partDamage,
+    `Trauma (${bp.label})`,
+    state.damageTaken * 17 + Math.abs(srcX) * 3 + Math.abs(srcZ) * 5,
+  );
+  const samplePart = hitInternal.length > 0 ? getAnatomyPartMeta(hitInternal[0]).name : null;
   if (bp.hp <= 15 && !bp.prosthetic && (partId === 'leftLeg' || partId === 'rightLeg' || partId === 'leftArm' || partId === 'rightArm')) {
     bp.torn = true;
     bp.bleeding = true;
-    setToast(state, `🩸 ${bp.label.toUpperCase()} TORN! CHECK BONES (PC: [K] | Mobile: [MEDS])`);
+    setToast(state, `🩸 ${bp.label.toUpperCase()} TORN${samplePart ? ` (${samplePart})` : ''}! CHECK ANATOMY (PC: [K] | Mobile: [MEDS])`);
   } else if (bp.broken) {
-    setToast(state, `🦴 ${bp.label.toUpperCase()} FRACTURED & BLEEDING! USE SPLINT+BANDAGE (PC: [K] | Mobile: [MEDS])`);
+    setToast(state, `🦴 ${bp.label.toUpperCase()} FRACTURED${samplePart ? ` (${samplePart})` : ''}! USE SPLINT+BANDAGE (PC: [K] | Mobile: [MEDS])`);
   }
 
   const dx = p.x - srcX;
@@ -2548,6 +2611,7 @@ export function applyPlayerDamage(
       state.deathReason = 'MAULED BY FOREST HORRORS';
       state.defeatDelayTimer = 0.55;
       state.bestPages = Math.max(state.bestPages, state.pagesCollected);
+      activateCorpseState(p.anatomy, state.deathReason);
     }
   }
 }

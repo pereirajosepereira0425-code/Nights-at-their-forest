@@ -13,6 +13,7 @@ interface GameModalProps {
   onJoinRoom: (roomCode: string, playerName?: string) => void;
   onOpenDownload: () => void;
   onOpenSaves: () => void;
+  onOpenCorpseInspector: () => void;
   onOpenComputer: () => void;
   saveCount: number;
 }
@@ -29,6 +30,7 @@ export const GameModal: FC<GameModalProps> = ({
   onJoinRoom,
   onOpenDownload,
   onOpenSaves,
+  onOpenCorpseInspector,
   onOpenComputer,
   saveCount,
 }) => {
@@ -162,6 +164,18 @@ export const GameModal: FC<GameModalProps> = ({
             className="w-full py-2.5 bg-[#065f46] hover:bg-[#047857] text-[#ecfdf5] font-mono-hud text-xs font-bold tracking-wider uppercase border border-[#34d399]/50 cursor-pointer"
           >
             💻 OPEN COMPUTER (CHROME / VM)
+          </button>
+
+          <button
+            type="button"
+            data-testid="open-corpse-inspector-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenCorpseInspector();
+            }}
+            className="w-full py-2.5 bg-[#3b0764] hover:bg-[#581c87] text-[#f3e8ff] font-mono-hud text-xs font-bold tracking-wider uppercase border border-[#c084fc]/50 cursor-pointer"
+          >
+            ⚰️ {isDefeat ? 'INSPECT CORPSE' : 'ANATOMY & CORPSE'} ({hud.anatomyTotalParts.toLocaleString()} PARTS)
           </button>
 
           <button
