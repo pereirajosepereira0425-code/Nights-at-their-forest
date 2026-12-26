@@ -4,6 +4,7 @@ import { ChestModal } from './components/ChestModal';
 import { ChromeComputerModal } from './components/ChromeComputerModal';
 import { CraftingDrawer, type CraftFilterCategory } from './components/CraftingDrawer';
 import { DownloadAppModal } from './components/DownloadAppModal';
+import { FullSelfViewModal } from './components/FullSelfViewModal';
 import { GameHud } from './components/GameHud';
 import { GameModal } from './components/GameModal';
 import { MobileControls } from './components/MobileControls';
@@ -127,6 +128,7 @@ export default function App() {
   const [craftingInitialCat, setCraftingInitialCat] = useState<CraftFilterCategory>('all');
   const [boneViewerOpen, setBoneViewerOpen] = useState(false);
   const [boneViewerTab, setBoneViewerTab] = useState<'skeleton' | 'parts' | 'corpse'>('skeleton');
+  const [fullSelfViewOpen, setFullSelfViewOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [savesOpen, setSavesOpen] = useState(false);
   const [menuComputerOpen, setMenuComputerOpen] = useState(false);
@@ -190,6 +192,7 @@ export default function App() {
     const anyOverlayOpen =
       craftingOpen ||
       boneViewerOpen ||
+      fullSelfViewOpen ||
       downloadOpen ||
       savesOpen ||
       menuComputerOpen;
@@ -203,7 +206,7 @@ export default function App() {
         document.exitPointerLock?.();
       }
     }
-  }, [craftingOpen, boneViewerOpen, downloadOpen, savesOpen, menuComputerOpen, hud.activeChestId, hud.activeComputerId]);
+  }, [craftingOpen, boneViewerOpen, fullSelfViewOpen, downloadOpen, savesOpen, menuComputerOpen, hud.activeChestId, hud.activeComputerId]);
 
   const openSavesManager = () => {
     setCraftingOpen(false);
@@ -248,8 +251,22 @@ export default function App() {
         setCraftingOpen(false);
         setBoneViewerTab('skeleton');
         setBoneViewerOpen((prev) => !prev);
+      } else if (
+        e.code === 'KeyU' &&
+        !e.repeat &&
+        !downloadOpen &&
+        !savesOpen &&
+        !menuComputerOpen &&
+        !hud.activeComputerId
+      ) {
+        e.preventDefault();
+        setCraftingOpen(false);
+        setBoneViewerOpen(false);
+        setFullSelfViewOpen((prev) => !prev);
       } else if (e.code === 'Escape' && !e.repeat) {
-        if (savesOpen) {
+        if (fullSelfViewOpen) {
+          setFullSelfViewOpen(false);
+        } else if (savesOpen) {
           setSavesOpen(false);
         } else if (downloadOpen) {
           setDownloadOpen(false);
@@ -267,7 +284,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.phase, hud.activeChestId, hud.activeComputerId, craftingOpen, boneViewerOpen, downloadOpen, savesOpen, menuComputerOpen]);
+  }, [hud.phase, hud.activeChestId, hud.activeComputerId, craftingOpen, boneViewerOpen, fullSelfViewOpen, downloadOpen, savesOpen, menuComputerOpen]);
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-[#06080b]">
@@ -301,8 +318,10 @@ export default function App() {
           onOpenComputer={() => {
             setSavesOpen(false);
             setDownloadOpen(false);
+            setFullSelfViewOpen(false);
             setMenuComputerOpen(true);
           }}
+          onOpenFullSelfView={() => setFullSelfViewOpen((prev) => !prev)}
           saveCount={saveSlots.length}
           bestPages={hud.bestPages}
           bestTimeSeconds={hud.bestTimeSeconds}
@@ -339,6 +358,11 @@ export default function App() {
               setCraftingOpen(false);
               setBoneViewerTab('skeleton');
               setBoneViewerOpen(true);
+            }}
+            onToggleFullSelfView={() => {
+              setCraftingOpen(false);
+              setBoneViewerOpen(false);
+              setFullSelfViewOpen((prev) => !prev);
             }}
             onOpenSaves={openSavesManager}
             onInteract={() => engineRef.current?.triggerInteract()}
@@ -471,8 +495,10 @@ export default function App() {
           onOpenComputer={() => {
             setSavesOpen(false);
             setDownloadOpen(false);
+            setFullSelfViewOpen(false);
             setMenuComputerOpen(true);
           }}
+          onOpenFullSelfView={() => setFullSelfViewOpen((prev) => !prev)}
           saveCount={saveSlots.length}
         />
       )}
@@ -554,6 +580,10 @@ export default function App() {
       )}
 
       {downloadOpen && <DownloadAppModal onClose={() => setDownloadOpen(false)} />}
+
+      {fullSelfViewOpen && (
+        <FullSelfViewModal hud={hud} onClose={() => setFullSelfViewOpen(false)} />
+      )}
     </main>
   );
 }

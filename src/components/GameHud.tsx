@@ -13,6 +13,7 @@ interface GameHudProps {
   onToggleCreative: () => void;
   onOpenCrafting: () => void;
   onOpenBoneViewer: () => void;
+  onToggleFullSelfView: () => void;
   onOpenSaves: () => void;
   onInteract: () => void;
   onToggleBuildMode: () => void;
@@ -71,6 +72,7 @@ export const GameHud: FC<GameHudProps> = ({
   onToggleCreative,
   onOpenCrafting,
   onOpenBoneViewer,
+  onToggleFullSelfView,
   onOpenSaves,
   onInteract,
   onToggleBuildMode,
@@ -748,6 +750,18 @@ export const GameHud: FC<GameHudProps> = ({
                 className="px-2 py-1.5 sm:px-3 sm:py-2 bg-[#090d14]/92 hover:bg-[#1e293b] border border-[#ef4444]/65 font-mono-hud text-[10px] sm:text-xs font-bold text-[#fecaca] tracking-wide cursor-pointer whitespace-nowrap"
               >
                 🩻 BONES · PC: [K] | Mobile: [MEDS]
+              </button>
+
+              <button
+                type="button"
+                data-testid="full-self-view-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleFullSelfView();
+                }}
+                className="px-2 py-1.5 sm:px-3 sm:py-2 bg-[#082f49]/95 hover:bg-[#0c4a6e] border border-[#38bdf8]/80 font-mono-hud text-[10px] sm:text-xs font-bold text-[#e0f2fe] tracking-wide cursor-pointer whitespace-nowrap"
+              >
+                🧬 Full self view
               </button>
 
               <button

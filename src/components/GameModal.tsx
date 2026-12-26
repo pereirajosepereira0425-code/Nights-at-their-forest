@@ -15,6 +15,7 @@ interface GameModalProps {
   onOpenSaves: () => void;
   onOpenCorpseInspector: () => void;
   onOpenComputer: () => void;
+  onOpenFullSelfView: () => void;
   saveCount: number;
 }
 
@@ -32,6 +33,7 @@ export const GameModal: FC<GameModalProps> = ({
   onOpenSaves,
   onOpenCorpseInspector,
   onOpenComputer,
+  onOpenFullSelfView,
   saveCount,
 }) => {
   const [roomInput, setRoomInput] = useState(hud.roomCode);
@@ -176,6 +178,18 @@ export const GameModal: FC<GameModalProps> = ({
             className="w-full py-2.5 bg-[#3b0764] hover:bg-[#581c87] text-[#f3e8ff] font-mono-hud text-xs font-bold tracking-wider uppercase border border-[#c084fc]/50 cursor-pointer"
           >
             ⚰️ {isDefeat ? 'INSPECT CORPSE' : 'ANATOMY & CORPSE'} ({hud.anatomyTotalParts.toLocaleString()} PARTS)
+          </button>
+
+          <button
+            type="button"
+            data-testid="full-self-view-menu-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenFullSelfView();
+            }}
+            className="w-full py-2.5 bg-[#082f49] hover:bg-[#0c4a6e] text-[#e0f2fe] font-mono-hud text-xs font-bold tracking-wider uppercase border border-[#38bdf8]/60 cursor-pointer"
+          >
+            🧬 Full self view
           </button>
 
           <button

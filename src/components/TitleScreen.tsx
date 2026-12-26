@@ -15,6 +15,7 @@ interface TitleScreenProps {
   onOpenDownload: () => void;
   onOpenSaves: () => void;
   onOpenComputer: () => void;
+  onOpenFullSelfView: () => void;
   saveCount: number;
   bestPages: number;
   bestTimeSeconds: number | null;
@@ -34,6 +35,7 @@ export const TitleScreen: FC<TitleScreenProps> = ({
   onOpenDownload,
   onOpenSaves,
   onOpenComputer,
+  onOpenFullSelfView,
   saveCount,
   bestPages,
   bestTimeSeconds,
@@ -168,6 +170,18 @@ export const TitleScreen: FC<TitleScreenProps> = ({
             className="px-4 py-3 bg-[#065f46]/95 hover:bg-[#047857] border-2 border-[#34d399]/80 text-[#ecfdf5] font-mono-hud text-xs font-bold tracking-wider uppercase cursor-pointer"
           >
             💻 OPEN COMPUTER (CHROME / VM)
+          </button>
+
+          <button
+            type="button"
+            data-testid="full-self-view-title-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenFullSelfView();
+            }}
+            className="px-4 py-3 bg-[#082f49]/95 hover:bg-[#0c4a6e] border-2 border-[#38bdf8]/80 text-[#e0f2fe] font-mono-hud text-xs font-bold tracking-wider uppercase cursor-pointer"
+          >
+            🧬 Full self view
           </button>
 
           <button
